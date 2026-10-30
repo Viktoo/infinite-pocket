@@ -1169,6 +1169,35 @@ fn region_notes(t: &Terrain, r: (i32, i32)) -> String {
 /// its writer: in the shallows or on the bed under the water, so it is made
 /// for it. "" on dry land. Also whether it stands in water too deep for
 /// anything not meant for it (it gets the tag "water").
+/// Who lives in a building of type `name`: each character's home is the
+/// building nearest it (within 15 m), and the note names the biggest
+/// household one of its kind holds, so the house is written with a bed for
+/// each of them. Empty for a type nobody lives in.
+fn residents_note(plan: &Value, name: &str) -> String {
+    let mut houses: Vec<(String, f32, f32)> = Vec::new();
+    if let Some(st) = plan.get("settlement").filter(|v| v.is_object()) {
+        let (cx, cz) = (f(st, "x", 128.0), f(st, "z", 128.0));
+        for b in st.get("buildings").and_then(|x| x.as_array()).into_iter().flatten() {
+            houses.push((s(b, "type").trim().to_lowercase(), cx + f(b, "dx", 0.0), cz + f(b, "dz", 0.0)));
+        }
+    }
+    for lm in plan.get("landmarks").and_then(|x| x.as_array()).into_iter().flatten() {
+        houses.push((s(lm, "type").trim().to_lowercase(), f(lm, "x", 128.0), f(lm, "z", 128.0)));
+    }
+    let mut homes: Vec<Vec<(String, i64)>> = vec![Vec::new(); houses.len()];
+    for c in plan.get("characters").and_then(|x| x.as_array()).into_iter().flatten() {
+        let (hx, hz) = (f(c, "home_x", -1e4), f(c, "home_z", -1e4));
+        let near = houses.iter().enumerate().map(|(i, h)| (i, (h.1 - hx).hypot(h.2 - hz))).filter(|(_, d)| *d < 15.0).min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, _)) = near {
+            homes[i].push((s(c, "name"), c.get("age").and_then(|a| a.as_i64()).unwrap_or(30)));
+        }
+    }
+    let n = name.trim().to_lowercase();
+    let Some(most) = houses.iter().zip(&homes).filter(|(h, _)| h.0 == n).map(|(_, p)| p).max_by_key(|p| p.len()).filter(|p| !p.is_empty()) else { return String::new() };
+    let who: Vec<String> = most.iter().map(|(n, a)| format!("{n} ({a})")).collect();
+    format!("\n{} live in one: {}. Give it a bed for each (spots with use \"sleep\"): a couple may share a double bed (holds: 2), a small child a cot.", if most.len() == 1 { "One person".to_string() } else { format!("{} people", most.len()) }, who.join(", "))
+}
+
 fn standing_note(t: &Terrain, plan: &Value, r: (i32, i32), name: &str) -> (String, bool) {
     let (ox, oz) = (r.0 as f32 * REGION, r.1 as f32 * REGION);
     let is = |v: &Value| s(v, "type").trim().eq_ignore_ascii_case(name.trim());
@@ -1278,8 +1307,9 @@ async fn region(ctx: &Ctx, r: (i32, i32)) -> anyhow::Result<()> {
         };
         let folk = folk_note(&ctx.db);
         let (stands, wet) = standing_note(&info.terrain, &plan, r, &name);
+        let lives = residents_note(&plan, &name);
         let task = format!(
-            "Object type to write: \"{name}\"\nDescription: {}\nApproximate size (w × h × d, metres): {}\nTags: {}\nProperties (meta.props): {}\nIt appears in the region \"{rname}\" ({}).{stands}\n{folk}\n\n{}",
+            "Object type to write: \"{name}\"\nDescription: {}\nApproximate size (w × h × d, metres): {}\nTags: {}\nProperties (meta.props): {}\nIt appears in the region \"{rname}\" ({}).{stands}{lives}\n{folk}\n\n{}",
             s(spec, "description"),
             spec.get("size_m").map(|v| v.to_string()).unwrap_or_else(|| "unspecified".into()),
             spec.get("tags").map(|v| v.to_string()).unwrap_or_else(|| "[]".into()),
@@ -2104,6 +2134,25 @@ mod tests {
         let n = region_notes(&t, (0, 0));
         assert!(n.contains("Water covers"));
         assert_eq!(n.lines().filter(|l| l.chars().count() == 9 && l.chars().all(|c| "≈~.-+^".contains(c))).count(), 9);
+    }
+
+    /// A house is written knowing its biggest household: each person to
+    /// the building nearest their home.
+    #[test]
+    fn a_house_is_told_who_lives_in_it() {
+        let plan = serde_json::json!({
+            "settlement": { "x": 100, "z": 100, "buildings": [{ "type": "Log Chalet", "dx": 0, "dz": 0 }, { "type": "log chalet", "dx": 30, "dz": 0 }, { "type": "Barn", "dx": 0, "dz": 30 }] },
+            "characters": [
+                { "name": "Kaspar", "age": 70, "home_x": 101, "home_z": 99 },
+                { "name": "Vreni", "age": 40, "home_x": 99, "home_z": 101 },
+                { "name": "Seppli", "age": 8, "home_x": 102, "home_z": 100 },
+                { "name": "Uli", "age": 30, "home_x": 131, "home_z": 100 },
+                { "name": "Hermit", "age": 60, "home_x": 10, "home_z": 10 }
+            ]
+        });
+        let n = residents_note(&plan, "log chalet");
+        assert!(n.contains("3 people live in one: Kaspar (70), Vreni (40), Seppli (8)") && n.contains("bed for each"), "{n}");
+        assert!(residents_note(&plan, "barn").is_empty(), "nobody lives in the barn");
     }
 
     /// A sea floor: the notes list flat beds under the water, and a

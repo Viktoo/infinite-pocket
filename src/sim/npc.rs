@@ -179,8 +179,6 @@ pub struct Npc {
     pub detours: u8,
     pub dead: bool,
     pub dressed: bool,
-    /// Whether its home has been seen to have a bed for it (this run).
-    pub bed_checked: bool,
     /// Gestures it was taught (an animal's tricks), done when greeting.
     pub tricks: Vec<String>,
     /// Game time it was born (for the young), or 0.
@@ -391,7 +389,6 @@ impl Cast {
             detours: 0,
             dead: s.dead,
             dressed: s.dressed,
-            bed_checked: false,
             tricks: s.tricks.clone(),
             born: s.born,
             parents: s.parents.clone(),

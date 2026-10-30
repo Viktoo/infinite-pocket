@@ -561,7 +561,6 @@ impl Sim {
         sim.seed_goals();
         sim.social.seed_from_personas(&sim.cast, &snap.species);
         sim.dress_new();
-        sim.furnish_beds();
         sim.sync_overlay();
         sim
     }
@@ -939,7 +938,6 @@ impl Sim {
         self.player.dims = traveler_dims(&snap);
         self.social.seed_from_personas(&self.cast, &snap.species);
         self.dress_new();
-        self.furnish_beds();
         self.sync_overlay();
     }
 
