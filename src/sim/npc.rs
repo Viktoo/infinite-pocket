@@ -342,6 +342,10 @@ impl Cast {
             u.until = 0.0;
             Box::new(u)
         });
+        if let Some(u) = &a.spot {
+            a.lay = super::spots::tilt_of(&u.def);
+            a.pose[..8].copy_from_slice(&u.def.roles);
+        }
         let traits = Traits::from_persona(&def.persona, rng);
         let needs = s.needs.unwrap_or_else(|| {
             let r = |k: u32| crate::noise::u2f(crate::noise::pcg(rng ^ k)) * 0.4;
@@ -479,6 +483,11 @@ pub fn fit(n: &mut Npc, snap: &WorldSnapshot, seed: u64) {
     let mut look = n.def.persona.look.clone();
     if bmeta.slider("shape").is_some() && !look.contains_key("shape") {
         let guess = super::dress::guess(&n.def.persona);
+        look.extend(guess.into_iter().filter(|(k, _)| variety.is_none_or(|v| !v.look.contains_key(k))));
+    }
+    // Muscle and fat (newer than most worlds): from their words.
+    if bmeta.slider("muscle").is_some() && !look.contains_key("muscle") {
+        let guess = super::dress::body_guess(&n.def.persona);
         look.extend(guess.into_iter().filter(|(k, _)| variety.is_none_or(|v| !v.look.contains_key(k))));
     }
     n.sliders = crate::world::species::sliders(&bmeta, &species, variety, &look, rng);
@@ -1225,7 +1234,8 @@ impl Sim {
         }
         // Night: home and to bed.
         let Some(n) = self.cast.get_mut(cid) else { return };
-        if night && !n.a.asleep && n.a.task.is_none() && n.mission.is_none() && !n.plan.iter().any(|a| matches!(a, Action::Sleep)) && !self.social.busy(ActorId::Npc(cid)) && n.species.want.is_empty() && !n.species.hostile {
+        let to_bed = n.a.spot.as_ref().is_some_and(|s| s.sleep);
+        if night && !n.a.asleep && !to_bed && n.a.task.is_none() && n.mission.is_none() && !n.plan.iter().any(|a| matches!(a, Action::Sleep)) && !self.social.busy(ActorId::Npc(cid)) && n.species.want.is_empty() && !n.species.hostile {
             let home = n.def.home;
             // With the dark about, people sleep by the nearest light.
             let home = if sapient { self.night_shelter(home) } else { home };
@@ -1293,7 +1303,8 @@ impl Sim {
             let me = ActorId::Npc(cid);
             self.step_plan(me);
             self.run_task(me, dt);
-            let idle = self.cast.get(cid).is_some_and(|n| n.a.task.is_none() && n.plan.is_empty());
+            // (On the way to a spot is not idle.)
+            let idle = self.cast.get(cid).is_some_and(|n| n.a.task.is_none() && n.plan.is_empty() && n.a.spot.as_ref().is_none_or(|s| s.stage != super::spots::Stage::Going));
             if idle && !self.social.busy(me) && t >= self.cast.get(cid).map(|n| n.think_at).unwrap_or(0.0) {
                 self.decide(cid);
             }

@@ -429,7 +429,7 @@ impl Sim {
         if !self.fits(who, site) {
             return fail(format!("{name} doesn't fit on the {}", site.name));
         }
-        let stand = self.stand_point(site, place, me.pos, me.dims.radius);
+        let stand = self.stand_point(who, site, place, me.pos, me.dims.radius);
         let d = Vec3::new(stand.x - me.pos.x, 0.0, stand.z - me.pos.z).length();
         if d > STEP_IN || (stand.y - me.pos.y).abs() > 1.2 {
             return Err(ActErr::TooFar { at: stand, dist: d });
@@ -456,11 +456,15 @@ impl Sim {
             a.crouching = false;
         }
         self.spot_claims.remove(&who);
-        let verb = match site.spot.posture.as_str() {
-            "lie" | "lie_side" => "lies down on",
-            "sit" | "perch" => "sits down on",
-            "kneel" => "kneels at",
-            "lean" => "leans on",
+        // In a house (a bed built into it), on a bed.
+        let big = self.spot_shape(site.on).is_some_and(|(g, _, _)| g.radius() > 2.5);
+        let verb = match (site.spot.posture.as_str(), big) {
+            ("lie" | "lie_side", true) => "lies down in",
+            ("lie" | "lie_side", false) => "lies down on",
+            ("sit" | "perch", true) => "sits down in",
+            ("sit" | "perch", false) => "sits down on",
+            ("kneel", _) => "kneels at",
+            ("lean", _) => "leans on",
             _ => "stands at",
         };
         let subject = match site.on {
@@ -511,15 +515,35 @@ impl Sim {
         }
     }
 
-    /// Where a body stands to get into a spot: beside it on the floor.
-    fn stand_point(&mut self, site: &Site, place: u8, from: Vec3, radius: f32) -> Vec3 {
-        let p = site.stand(place, from, radius);
+    /// Where a body stands to get into a spot: beside it on the floor, on a
+    /// side with room to stand (a bed against a wall is got into from its
+    /// open side or its foot).
+    fn stand_point(&mut self, who: ActorId, site: &Site, place: u8, from: Vec3, radius: f32) -> Vec3 {
+        let first = site.stand(place, from, radius);
         if site.spot.posture == "stand" {
-            return p;
+            return first;
         }
-        let solids = self.solids_near(p, 3.0);
-        let floor = crate::world::collide::support_under(&self.snap.terrain, &solids, p, radius, site.at.y + 0.3);
-        Vec3::new(p.x, floor.max(site.at.y - 1.5), p.z)
+        let p = site.place(place);
+        let (fwd, right) = (site.fwd(), site.right);
+        let along = site.size[1] * 0.5 + radius + 0.15;
+        let across = site.size[0] / site.spot.places as f32 * 0.5 + radius + 0.15;
+        let mut tries = vec![first];
+        if site.spot.lies() {
+            tries.extend([p * 2.0 - first, p + fwd * along, p - fwd * along]);
+            tries[1].y = first.y;
+        } else {
+            tries.extend([p + right * across, p - right * across]);
+        }
+        let solids = self.solids_near(p, 4.0);
+        let obs = crate::world::collide::Obstacles { solids: &solids, bodies: &[] };
+        let mut cap = self.capsule(who);
+        cap.height = cap.height.min(1.2);
+        let terrain = &self.snap.terrain;
+        let floor = |q: Vec3| {
+            let f = crate::world::collide::support_under(terrain, &solids, q, radius, site.at.y + 0.3);
+            Vec3::new(q.x, f.max(site.at.y - 1.5), q.z)
+        };
+        tries.iter().map(|q| floor(*q)).find(|q| obs.dist_body(q.x, q.z, q.y, cap) >= cap.radius * 0.8).unwrap_or_else(|| floor(first))
     }
 
     /// Get up from a spot (eased back to where it stood).
@@ -581,9 +605,28 @@ impl Sim {
                                 x.stand = me.to_array();
                             }
                         }
-                    } else if t - s.since > GOING_FOR || !self.step_toward(who, stand, super::actor::NPC_WALK, dt) && t - s.since > 3.0 {
+                    } else if !self.step_toward(who, stand, super::actor::NPC_WALK, dt) && t - s.since > 3.0 || t - s.since > GOING_FOR {
+                        // Stuck short of it: from close by (a sleeper from as
+                        // near as it would step in from), in anyway; else not.
+                        let close = flat.length() < if s.sleep { STEP_IN } else { 1.3 };
                         if let Some(a) = self.actor_mut(who) {
-                            a.spot = None;
+                            if close {
+                                a.asleep |= s.sleep;
+                                if let Some(x) = a.spot.as_mut() {
+                                    x.stage = Stage::In;
+                                    x.since = t;
+                                    x.stand = me.to_array();
+                                }
+                            } else {
+                                a.spot = None;
+                            }
+                        }
+                        // A sleeper who can't get to the bed sleeps where they are.
+                        if !close && s.sleep {
+                            self.lie_here(who);
+                            if let Some(a) = self.actor_mut(who) {
+                                a.asleep = true;
+                            }
                         }
                     }
                     continue;

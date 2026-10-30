@@ -135,6 +135,73 @@ pub struct Targets {
     pub look: Option<(Vec3, f32)>,
     /// The ground's height under each foot (a slope, a stair).
     pub ground: [f32; 2],
+    /// Another body close by (a hug, a dance): its torso as a capsule (from,
+    /// to, girth), which arms go round and hands rest on, never through.
+    pub avoid: Option<(Vec3, Vec3, f32)>,
+}
+
+/// The nearest points of two segments (p0→p1, q0→q1): their distance.
+pub fn seg_dist(p0: Vec3, p1: Vec3, q0: Vec3, q1: Vec3) -> f32 {
+    let (d1, d2, r) = (p1 - p0, q1 - q0, p0 - q0);
+    let (a, e, f) = (d1.length_squared(), d2.length_squared(), d2.dot(r));
+    let (s, t) = if a < 1e-9 && e < 1e-9 {
+        (0.0, 0.0)
+    } else if a < 1e-9 {
+        (0.0, (f / e).clamp(0.0, 1.0))
+    } else {
+        let c = d1.dot(r);
+        if e < 1e-9 {
+            ((-c / a).clamp(0.0, 1.0), 0.0)
+        } else {
+            let b = d1.dot(d2);
+            let den = a * e - b * b;
+            let mut s = if den > 1e-9 { ((b * f - c * e) / den).clamp(0.0, 1.0) } else { 0.0 };
+            let mut t = (b * s + f) / e;
+            if t < 0.0 {
+                t = 0.0;
+                s = (-c / a).clamp(0.0, 1.0);
+            } else if t > 1.0 {
+                t = 1.0;
+                s = ((b - c) / a).clamp(0.0, 1.0);
+            }
+            (s, t)
+        }
+    };
+    ((p0 + d1 * s) - (q0 + d2 * t)).length()
+}
+
+/// Part way from `a` to `b` round a body (from, to, girth) rather than
+/// through it: along it, round it and out from it each in turn, never
+/// nearer than its breadth until it gets there.
+fn around(a: Vec3, b: Vec3, by: f32, (p, q, r): (Vec3, Vec3, f32)) -> Vec3 {
+    let u = (q - p).normalize_or(Vec3::Y);
+    let split = |x: Vec3| {
+        let h = (x - p).dot(u);
+        (h, x - p - u * h)
+    };
+    let ((ha, ra), (hb, rb)) = (split(a), split(b));
+    let (la, lb) = (ra.length(), rb.length());
+    let (da, db) = (ra.normalize_or(Vec3::Z), rb.normalize_or(Vec3::Z));
+    let ang = da.dot(db).clamp(-1.0, 1.0).acos();
+    let axis = da.cross(db).normalize_or(u);
+    let dir = Quat::from_axis_angle(axis, ang * by) * da;
+    let rad = (la + (lb - la) * by).max(r * 1.45 * (1.0 - by) + r * by).max(lb.min(r * 1.45) * by);
+    p + u * (ha + (hb - ha) * by) + dir * rad
+}
+
+/// How deep an arm (shoulder, elbow, hand) goes into the bodies about it:
+/// its own torso, and another's.
+fn sunk(b: &Bones, sh: Vec3, el: Vec3, hand: Vec3, own: (Vec3, Vec3), avoid: Option<(Vec3, Vec3, f32)>) -> f32 {
+    let girth = 0.1 * b.k;
+    // Its own torso: only the forearm (the upper arm hangs against it).
+    let mut d = (girth - seg_dist(el, hand, own.0, own.1)).max(0.0);
+    if let Some((a, c, r)) = avoid {
+        // Round its breadth (shoulders and arms), the hand itself resting
+        // on its back.
+        let wide = r * 1.45;
+        d += (wide - seg_dist(sh, el, a, c)).max(0.0) + (wide - seg_dist(el, el.lerp(hand, 0.6), a, c)).max(0.0) + (r - seg_dist(el, hand, a, c)).max(0.0);
+    }
+    d
 }
 
 fn mix(a: f32, b: f32, t: f32) -> f32 {
@@ -334,16 +401,65 @@ fn upper(b: &Bones, t: &Targets, pelvis: Vec3, lean: f32, nod: f32, w: f32, g: O
             hand += Vec3::new(0.0, 0.02 * b.k * swing.abs(), -0.22 * b.k * swing) * still * w;
         }
         if let Some((h, by)) = t.hands[i] {
-            hand = hand.lerp(h, by.clamp(0.0, 1.0));
+            hand = match t.avoid {
+                Some(o) if by < 0.999 => around(hand, h, by.clamp(0.0, 1.0), o),
+                _ => hand.lerp(h, by.clamp(0.0, 1.0)),
+            };
         }
         // The hand goes on along the forearm: aim the wrist so it lands there.
         // Elbows down, out and a little back, whatever the hands do.
         let pole = q3 * Vec3::new(side * 0.6, -1.0, -0.4) + Vec3::new(side * 0.5, 0.0, 0.0) * raise.clamp(0.0, 1.0);
-        let mut dir = (hand - sh).normalize_or(Vec3::NEG_Y);
-        let (mut elbow, mut wr) = (sh, sh);
-        for _ in 0..3 {
-            (elbow, wr) = two_bone(sh, hand - dir * b.hand, b.upper, b.fore, pole);
-            dir = (wr - elbow).normalize_or(dir);
+        let arm = |hand: Vec3, pole: Vec3| {
+            let mut dir = (hand - sh).normalize_or(Vec3::NEG_Y);
+            let (mut elbow, mut wr) = (sh, sh);
+            for _ in 0..3 {
+                (elbow, wr) = two_bone(sh, hand - dir * b.hand, b.upper, b.fore, pole);
+                dir = (wr - elbow).normalize_or(dir);
+            }
+            (elbow, wr, dir)
+        };
+        let own = (out[J_PELVIS] + (out[J_CHEST] - out[J_PELVIS]) * 0.3, out[J_NECK]);
+        let (mut elbow, mut wr, mut dir) = arm(hand, pole);
+        // Through a body: swing the elbow round the line to the hand until
+        // the arm clears (the least turn that does); a hand sent behind
+        // another's body slides round to this arm's side of it until the
+        // arm can get there.
+        let sunk_now = |el: Vec3, wr: Vec3, dir: Vec3| sunk(b, sh, el, wr + dir * b.hand, own, t.avoid);
+        if sunk_now(elbow, wr, dir) > 0.005 * b.k {
+            let mut goal = hand;
+            if let Some((a, c, r)) = t.avoid {
+                let axis = (c - a).normalize_or(Vec3::Y);
+                let mid = a + axis * (goal - a).dot(axis).clamp(0.0, (c - a).length());
+                let off = goal - mid;
+                let rad = off.length().max(r);
+                let off = off.normalize_or(Vec3::Z);
+                goal = mid + off * rad;
+            }
+            let mut best = (sunk_now(elbow, wr, dir), elbow, wr, dir);
+            'round: for slide in 0..5 {
+                if slide > 0 {
+                    let Some((a, c, _)) = t.avoid else { break };
+                    let axis = (c - a).normalize_or(Vec3::Y);
+                    let mid = a + axis * (goal - a).dot(axis);
+                    // Round the other body toward this arm's side.
+                    let turn = Quat::from_axis_angle(axis, side * 0.26 * axis.y.signum());
+                    goal = mid + turn * (goal - mid);
+                }
+                let line = (goal - sh).normalize_or(Vec3::NEG_Y);
+                for step in 0..8 {
+                    let ang = (step as f32 * 0.5).ceil() * 0.5 * if step % 2 == 1 { side } else { -side };
+                    let p = Quat::from_axis_angle(line, ang) * pole;
+                    let (e, w2, d2) = arm(goal, p);
+                    let s = sunk_now(e, w2, d2);
+                    if s < best.0 - 1e-4 {
+                        best = (s, e, w2, d2);
+                    }
+                    if s <= 0.005 * b.k {
+                        break 'round;
+                    }
+                }
+            }
+            (_, elbow, wr, dir) = best;
         }
         out[J_SHOULDER + i] = sh;
         out[J_ELBOW + i] = elbow;
@@ -459,7 +575,8 @@ pub struct Faults {
     pub foot_off: f32,
     /// A knee or elbow at its limit.
     pub limit: bool,
-    /// A hand or forearm through the torso.
+    /// A hand or forearm through the torso (its own, or another's it is
+    /// close to).
     pub through: bool,
     /// Its weight outside its feet (m past their edge).
     pub tips: f32,
@@ -529,6 +646,10 @@ pub fn check(b: &Bones, t: &Targets, j: &Joints, airborne: bool) -> Faults {
             if (p - (a + ab * h)).length() < girth {
                 f.through = true;
             }
+        }
+        if let Some((a, c, r)) = t.avoid {
+            let arm = seg_dist(j[J_SHOULDER + i], j[J_ELBOW + i], a, c).min(seg_dist(j[J_ELBOW + i], j[J_ELBOW + i].lerp(j[J_HAND + i], 0.6), a, c));
+            f.through |= arm < r * 1.2 || seg_dist(j[J_ELBOW + i], j[J_HAND + i], a, c) < r * 0.8;
         }
     }
     if !airborne && matches!(t.stance, Stance::Stand) {
@@ -793,6 +914,14 @@ impl super::Sim {
         // What the gesture under way aims at: hands on another's back, the
         // hips down, the eyes on them, the feet stepping.
         if let Some(g) = &a.gesture {
+            // Close to another body: arms go round it, not through.
+            if let Some(o) = g.with.and_then(|o| self.actor(o)).filter(|o| (o.pos - a.pos).length() < 1.5 * ratio) {
+                if let Some(r) = &o.rig {
+                    let turn = Quat::from_rotation_y(o.yaw) * o.lay;
+                    let j = |i: usize| local(o.pos + turn * (r.joints[i] * o.dims.ratio));
+                    t.avoid = Some((j(J_PELVIS).lerp(j(J_CHEST), 0.3), j(J_NECK), 0.13 * o.dims.ratio / ratio));
+                }
+            }
             let u = ((self.t - g.t0) as f32 / g.dur).clamp(0.0, 1.0);
             if let Some(now) = g.kind.for_body(&a.species).aims(u) {
                 for i in 0..2 {
@@ -971,6 +1100,7 @@ impl Stage {
     /// last solved (for the points on itself).
     pub fn targets(&self, kind: crate::sim::actor::GestureKind, u: f32, j: &Joints) -> Targets {
         let mut t = Targets { roles: kind.rig_pose(u, 0.0), ..Default::default() };
+        t.avoid = self.other.as_ref().map(|o| (o[J_PELVIS] + (o[J_CHEST] - o[J_PELVIS]) * 0.3, o[J_NECK], 0.13 * self.bones.k));
         if let Some(now) = kind.aims(u) {
             let blend = |aims: &[(crate::sim::actor::Aim, f32)]| -> Option<(Vec3, f32)> {
                 let (mut sum, mut k) = (Vec3::ZERO, 0.0);

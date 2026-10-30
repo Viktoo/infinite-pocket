@@ -114,8 +114,8 @@ pub struct GpuInst {
     /// Cuts taken out of the shape, in its local frame: centre xyz and size
     /// w (w > 0 a sphere of that radius, w < 0 a cube of half-size -w, 0 none).
     pub cuts: [[f32; 4]; MAX_CUTS],
-    /// Look sliders six onward, k.g … k.z.
-    pub look: [[f32; 4]; 5],
+    /// Look sliders six onward, k.g … k.z, k.aa … k.ad.
+    pub look: [[f32; 4]; 6],
 }
 
 /// The tilt's spare w bit saying a rig block follows its holes.

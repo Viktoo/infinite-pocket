@@ -831,10 +831,12 @@ impl Sim {
         let own = self.actor(id).map(|a| a.dims.radius).unwrap_or(0.35);
         let solids = self.solids_near(from, 4.0 + own);
         let mine = self.actor(id).and_then(|a| a.riding);
+        // Who it is touching (a hug, a kiss): their room is its own.
+        let touching = self.actor(id).and_then(|a| a.gesture.as_ref()).filter(|g| g.kind.contact()).and_then(|g| g.with);
         let mut bodies: Vec<(Vec3, f32)> = Vec::new();
         let others = std::iter::once((ActorId::Player, &self.player)).chain(self.cast.npcs.iter().filter(|n| n.here()).map(|n| (ActorId::Npc(n.def.id), &n.a)));
         for (o, a) in others {
-            if o != id && Some(o) != mine && a.riding != Some(id) && a.carried_by.is_none() && a.aboard.is_none() && a.alt < 1.0 && (a.pos - from).length() < 4.0 + a.dims.radius {
+            if o != id && Some(o) != touching && Some(o) != mine && a.riding != Some(id) && a.carried_by.is_none() && a.aboard.is_none() && a.alt < 1.0 && (a.pos - from).length() < 4.0 + a.dims.radius {
                 bodies.push((a.pos, footing::walk_radius(o, a)));
             }
         }

@@ -467,7 +467,7 @@ impl GestureKind {
             return custom(i).map(|g| g.distance).unwrap_or(3.0);
         }
         match self {
-            GestureKind::Hug => 0.42,
+            GestureKind::Hug => 0.34,
             GestureKind::Kiss => 0.5,
             GestureKind::Handshake | GestureKind::HighFive => 0.85,
             _ => 3.0,

@@ -9,10 +9,10 @@ use super::api::{Api, Ty};
 /// grip, `s9` how open its mouth is (talking), `s10` how shut its eyes are
 /// (a blink, sleep), `s11` a clock in seconds (hair and cloth stir with it);
 /// then look sliders six onward, `g` … `z` (the first five are `a` … `e`).
-pub const K_FIELDS: [&str; 40] = [
-    "seed", "scale", "a", "b", "c", "d", "e", "f", "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z",
+pub const K_FIELDS: [&str; 44] = [
+    "seed", "scale", "a", "b", "c", "d", "e", "f", "s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "aa", "ab", "ac", "ad",
 ];
-/// Where look slider `i` (0 = the first) is in k: a … e, then g … z.
+/// Where look slider `i` (0 = the first) is in k: a … e, then g … z, then aa … ad.
 pub const fn look_k(i: usize) -> usize {
     if i < 5 { 2 + i } else { 20 + (i - 5) }
 }
@@ -434,8 +434,8 @@ pub struct Hollow {
 /// hands (0 open … 1 a fist; a claw, a fin folding in).
 pub const ROLES: [&str; 9] = ["raise_l", "raise_r", "reach_l", "reach_r", "lean", "head", "crouch", "spread", "grip"];
 
-/// Look sliders a body may declare: k.a … k.e, then k.g … k.z, in order.
-pub const MAX_SLIDERS: usize = 25;
+/// Look sliders a body may declare: k.a … k.e, then k.g … k.z, then k.aa … k.ad, in order.
+pub const MAX_SLIDERS: usize = 29;
 
 /// What a body type says about itself (`meta.body`). Lengths are metres at
 /// the body's default look and scale 1; the engine scales them with size.
@@ -461,7 +461,7 @@ pub struct Body {
     /// from the figure keep its arm maths; other arms hang from above the
     /// grip, which is the right hand at rest.
     pub arms: bool,
-    /// Look sliders (name, lo, hi), read as k.a … k.e, then k.g … k.z.
+    /// Look sliders (name, lo, hi), read as k.a … k.e, then k.g … k.z, then k.aa … k.ad.
     pub look: Vec<(String, f32, f32)>,
     /// Sliders that are one value unless something says otherwise (what is
     /// worn: most people are dressed), by name; the rest vary per being.
@@ -543,14 +543,14 @@ pub const REST_JOINTS: [[f32; 3]; 22] = [
     [0.0, 1.56, 0.0],
     [0.0, 1.62, 0.0],
     [0.0, 1.62, 0.1],
-    [-0.24, 1.42, 0.0],
-    [0.24, 1.42, 0.0],
-    [-0.255, 1.14, -0.012],
-    [0.255, 1.14, -0.012],
-    [-0.272, 0.91, 0.0],
-    [0.272, 0.91, 0.0],
-    [-0.28, 0.86, 0.008],
-    [0.28, 0.86, 0.008],
+    [-0.185, 1.42, 0.0],
+    [0.185, 1.42, 0.0],
+    [-0.2, 1.14, -0.012],
+    [0.2, 1.14, -0.012],
+    [-0.216, 0.91, 0.0],
+    [0.216, 0.91, 0.0],
+    [-0.224, 0.86, 0.008],
+    [0.224, 0.86, 0.008],
     [-0.09, 0.9, 0.0],
     [0.09, 0.9, 0.0],
     [-0.0855, 0.5, 0.0],

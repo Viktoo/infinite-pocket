@@ -70,10 +70,14 @@ fn a_hug_puts_both_hands_on_the_others_back() {
             for (k, (me, them)) in [(x, y), (y, x)].into_iter().enumerate() {
                 let o = s.sim.actor(them).unwrap();
                 let back = s.sim.body_point(o, "back");
+                // Anywhere on the back: across it, and from the shoulder
+                // blades down to the small of it.
                 let across = o.right() * 0.15;
+                let up = Vec3::Y * 0.15;
                 let off = |h: Vec3| {
                     let t = ((h - back).dot(across) / across.length_squared()).clamp(-1.0, 1.0);
-                    (h - (back + across * t)).length()
+                    let v = ((h - back).dot(up) / up.length_squared()).clamp(-1.0, 0.5);
+                    (h - (back + across * t + up * v)).length()
                 };
                 let worst = off(world_joint(&s, me, J_HAND)).max(off(world_joint(&s, me, J_HAND + 1)));
                 best[k] = best[k].min(worst);

@@ -567,7 +567,7 @@ impl Sim {
         }
     }
 
-    pub fn step_social(&mut self, _dt: f32) {
+    pub fn step_social(&mut self, dt: f32) {
         let t = self.t;
         // Proposals: expire, and characters answer.
         self.social.proposals.retain(|p| t - p.at < 25.0);
@@ -580,7 +580,7 @@ impl Sim {
         // Joints.
         let ids: Vec<u64> = self.social.joints.iter().map(|j| j.id).collect();
         for id in ids {
-            self.step_joint(id);
+            self.step_joint(id, dt);
         }
         // Conversations between characters.
         let wants = std::mem::take(&mut self.social.chat_want);
@@ -603,7 +603,7 @@ impl Sim {
         }
     }
 
-    fn step_joint(&mut self, id: u64) {
+    fn step_joint(&mut self, id: u64, dt: f32) {
         let Some(j) = self.social.joints.iter().find(|j| j.id == id).cloned() else { return };
         let t = self.t;
         let (Some(pa), Some(pb)) = (self.actor(j.a).map(|x| x.pos), self.actor(j.b).map(|x| x.pos)) else {
@@ -781,7 +781,7 @@ impl Sim {
                             self.set_task(who, Task::Goto { target: Target::Actor(other), stop, run: false, deadline: t + 20.0 });
                         }
                     }
-                    if dist <= want + 0.3 {
+                    if dist <= want + 0.4 {
                         for (who, other) in [(j.a, j.b), (j.b, j.a)] {
                             let op = self.actor(other).map(|x| x.pos).unwrap_or_default();
                             if let Some(x) = self.actor_mut(who) {
@@ -815,6 +815,19 @@ impl Sim {
                     }
                 } else if t >= j.next {
                     self.end_joint(id, "done");
+                } else if k.contact() && dist > want + 0.02 {
+                    // Into each other's arms: each a step in (walking
+                    // lets them through each other's room, see `walk`).
+                    for (who, other) in [(j.a, j.b), (j.b, j.a)] {
+                        if who == ActorId::Player {
+                            continue;
+                        }
+                        let op = self.actor(other).map(|x| x.pos).unwrap_or_default();
+                        let me = self.actor(who).map(|x| x.pos).unwrap_or_default();
+                        let d = Vec3::new(op.x - me.x, 0.0, op.z - me.z);
+                        let step = ((d.length() - want) * 0.5).min(0.6 * dt).max(0.0);
+                        self.walk(who, d.normalize_or_zero() * step);
+                    }
                 }
             }
             JointKind::Dance => {

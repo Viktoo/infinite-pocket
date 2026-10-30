@@ -119,6 +119,34 @@ pub fn guess(p: &crate::world::Persona) -> LookMap {
     g
 }
 
+/// How muscled and how fat someone is, and how broad their frame, from
+/// the words that describe them ("broad", "wiry", "stout", "forearms like
+/// ropes") and their age, for those whose look doesn't say.
+pub fn body_guess(p: &crate::world::Persona) -> LookMap {
+    let text = format!(" {} ", p.appearance).to_lowercase();
+    let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let n = |ws: &[&str]| words.iter().filter(|w| ws.contains(w)).count() as f32;
+    let strong = n(&["muscular", "muscled", "brawny", "burly", "strong", "powerful", "beefy", "thickset", "hulking", "strapping", "sinewy", "athletic", "forearms", "shoulders", "oak", "ox", "bull", "ropes", "corded", "knotted"]);
+    let lean = n(&["wiry", "lean", "lanky", "gaunt", "thin", "skinny", "slender", "slight", "bony", "spare", "willowy", "scrawny", "frail", "delicate", "reedy", "stick"]);
+    let soft = n(&["fat", "plump", "stout", "portly", "round", "rotund", "heavy", "heavyset", "pudgy", "chubby", "paunch", "paunchy", "belly", "jowly", "fleshy", "ample", "buxom", "corpulent", "rounded", "soft", "doughy", "barrel"]);
+    let broad = n(&["broad", "stocky", "big", "large", "barrel", "squat", "bear", "thickset", "solid", "hefty", "huge", "massive"]);
+    let small = n(&["small", "tiny", "petite", "slight", "little", "narrow", "delicate", "bird"]);
+    let mut g = LookMap::new();
+    let age = p.age as f32;
+    // The young are slight; the old lose muscle and gain softness.
+    let young = (1.0 - (age - 12.0) / 8.0).clamp(0.0, 1.0);
+    let old = ((age - 50.0) / 30.0).clamp(0.0, 1.0);
+    let muscle = (0.32 + 0.22 * strong.min(2.0) - 0.1 * lean.min(1.0) - 0.15 * old - 0.2 * young).clamp(0.0, 1.0);
+    let fat = (0.2 + 0.25 * soft.min(2.0) - 0.15 * lean.min(1.0) - 0.05 * strong.min(1.0) + 0.1 * old - 0.1 * young).clamp(0.0, 1.0);
+    g.insert("muscle".into(), muscle);
+    g.insert("fat".into(), fat);
+    if broad + small + lean > 0.0 && crate::world::species::look_value(&p.look, "build").is_none() {
+        g.insert("build".into(), (1.0 + 0.12 * broad.min(2.0) - 0.1 * small.min(1.0) - 0.08 * lean.min(1.0)).clamp(0.75, 1.35));
+    }
+    g.retain(|k, _| crate::world::species::look_value(&p.look, k).is_none());
+    g
+}
+
 /// Below this a garment isn't worn (a hat's smallest is a kerchief).
 fn on(slider: &str, v: f32) -> bool {
     v > if slider == "hat" { 0.08 } else { 0.04 }

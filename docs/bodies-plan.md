@@ -188,6 +188,33 @@ into one PNG grid, failed checks marked (built on `render_once` and the
 only when nothing in it fits. This is the loop for refining people's actions by
 hand.
 
+### Bodies round the rig (built 2026-10-29)
+
+- **Flesh sliders.** `build` is the frame (bone breadth); `muscle` (k.aa)
+  swells the muscle bellies (shoulders, arms, chest, back, thighs, calves);
+  `fat` (k.ab) rounds belly, hips, seat, thighs, upper arms and breasts.
+  Characters get them from the AI (genesis, the wardrobe task); old worlds
+  read them from each person's words (`dress::body_guess`: "broad", "wiry",
+  "stout", "forearms like ropes", age).
+- **Limbs are spindles**: two tapered cones per bone, widest at the muscle's
+  belly, the belly on the inside of the bend (thigh front, calf back,
+  biceps toward the forearm), so it follows any pose.
+- **Clothes are shells of the same parts**, and colour picks the nearest
+  real part (a hand is a flat capsule past the wrist, not a ball). A top
+  past the waist also covers the tops of the thighs; the neck hole grows
+  with the neck.
+- **Skirts hang**: over the seat, across the thighs (a lap when sitting),
+  straight down from each knee flaring as they fall, cut where the cloth
+  (waist → thighs → down from the knees) runs out.
+- **Arms go round bodies**: `Targets::avoid` is another's torso as a
+  capsule; the elbow swings round it and a hand sent behind it slides to
+  the arm's side; blends go round it, not through. Contact actions (hug,
+  kiss) step the two in to the action's distance and let them past each
+  other's room.
+- `pocket people [FILE] [--ids] [--look a=v,…;…] [--pose crouch=0.5]` is the
+  lineup for bodies and clothes (front, side, back, face);
+  `pocket poses --look …` plays the actions on a given body.
+
 ### Phases
 
 1. Solver and a rigged `figure` behind a flag; the review sheet shows old and

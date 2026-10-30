@@ -15,12 +15,12 @@
     "name": "hug",
     "duration": 3.5,
     "contact": true,
-    "distance": 0.42,
+    "distance": 0.34,
     "intimacy": 0.45,
     "frames": [
       { "t": 0, "pose": {} },
-      { "t": 0.22, "pose": { "reach_l": 0.85, "reach_r": 0.85, "raise_l": 0.12, "raise_r": 0.12, "lean": 0.06 }, "hand_l": { "to": "other.back", "off": [0.09, 0.02, 0] }, "hand_r": { "to": "other.back", "off": [-0.09, -0.04, 0] } },
-      { "t": 0.8, "pose": { "reach_l": 0.85, "reach_r": 0.85, "raise_l": 0.12, "raise_r": 0.12, "lean": 0.06 }, "hand_l": { "to": "other.back", "off": [0.09, 0.02, 0] }, "hand_r": { "to": "other.back", "off": [-0.09, -0.04, 0] } },
+      { "t": 0.22, "pose": { "reach_l": 0.85, "reach_r": 0.85, "raise_l": 0.12, "raise_r": 0.12 }, "hand_l": { "to": "other.back", "off": [0.1, 0.06, 0] }, "hand_r": { "to": "other.back", "off": [-0.1, -0.12, 0] }, "look": { "to": "other.shoulder", "off": [0, 0.2, -0.3] } },
+      { "t": 0.8, "pose": { "reach_l": 0.85, "reach_r": 0.85, "raise_l": 0.12, "raise_r": 0.12 }, "hand_l": { "to": "other.back", "off": [0.1, 0.06, 0] }, "hand_r": { "to": "other.back", "off": [-0.1, -0.12, 0] }, "look": { "to": "other.shoulder", "off": [0, 0.2, -0.3] } },
       { "t": 1, "pose": {} }
     ]
   },

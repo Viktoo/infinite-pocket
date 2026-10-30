@@ -443,7 +443,7 @@ fn meta_sound_is_read_and_checked() {
 
 /// A flat triangle and a tapering cone measure true distances (on the CPU;
 /// the GPU's twins are checked by the kitchen sink's parity), and types
-/// saved before them that named a local so still compile.
+/// saved before them (or before joint()) that named a local so still compile.
 #[test]
 fn triangles_and_cones() {
     let src = r#"
@@ -451,7 +451,7 @@ export const meta = { name: "ear", bounds: [1, 1, 1], tags: ["prop"] };
 export function sdf(x, y, z, k) {
   return min(triangle(x, y, z, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.02), cone(x - 3, y, z, 0, 0, 0, 0, 2, 0, 0.5, 0.1));
 }
-export function color(x, y, z, k) { const cone = 2; return rgb(cone, 2, 3); }
+export function color(x, y, z, k) { const cone = 2; const joint = 1; return rgb(cone, joint, 3); }
 "#;
     let t = compile(src).unwrap_or_else(|d| panic!("{}", format_diags(&d)));
     let k = default_k(0.0);

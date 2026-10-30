@@ -68,7 +68,8 @@ const USAGE: &str = "Infinite Pocket — living worlds, written as code
   Any of the above with --shot OUT.png [--size 1600x1000] [--scale 2] [--after SECS] [--keys esc,down] [--keys-at SECS]
   runs unseen for a while, presses the keys a second before the end, and saves the window as a PNG.
 
-  pocket poses [FILE] [--action NAME] [--compare] [--out FILE.png] [--size 180x240]   (a review sheet: every action at six frames from two angles; failed checks framed red)
+  pocket poses [FILE] [--action NAME] [--look name=v,…] [--compare] [--out FILE.png] [--size 180x240]   (a review sheet: every action at six frames from two angles; failed checks framed red)
+  pocket people [FILE] [--ids 1,2] [--look name=v,…;…] [--pose crouch=0.5,…] [--views front,side,back,face] [--out FILE.png] [--size 220x400]   (a lineup of people: bodies and clothes)
   pocket snapshot FILE --at x,z,yawDeg [--size 120x40] [--ascii|--blocks] [--mono] [--time HOUR] [--weather NAME] [--pitch DEG] [--hands POSE]
                        [--lift M] [--phase ID=RAD,…] [--face [ID] [--dist M] [--turn DEG] [--look name=v,…] [--talk 0-1] [--blink 0-1] [--clock S] [--open]]  (a portrait of a character)
   pocket record FILE --at x,z,yawDeg --out DIR [--lift M] [--pitch DEG] [--to x,z,yawDeg [--to-lift M] [--to-pitch DEG]]
@@ -164,6 +165,7 @@ fn run(args: Vec<String>) -> Result<()> {
         },
         Some("snapshot") => snapshot(&args[1..]),
         Some("poses") => poses(&args[1..]),
+        Some("people") => people(&args[1..]),
         Some("record") => record::cli(&args[1..]),
         Some("describe") => describe(&args[1..]),
         Some("bench") => bench(&args[1..]),
@@ -797,6 +799,16 @@ fn poses(args: &[String]) -> Result<()> {
     let humans: Vec<i64> = live.cast.npcs.iter().filter(|n| n.species.is_human()).map(|n| n.def.id).collect();
     let cat = live.cast.npcs.iter().find(|n| !n.species.is_human() && n.a.dims.height < 0.8).map(|n| n.def.id);
     let (&doer, other) = (humans.first().context("the world has no person to pose")?, humans.get(1).copied());
+    // The doer's look, if given (`--look name=v,…`).
+    if let Some(set) = flag(args, "--look") {
+        let n = live.cast.get_mut(doer).context("doer")?;
+        let b = snap.type_of(n.body_ty).or_else(|| snap.figure_type.and_then(|f| snap.type_of(f))).and_then(|t| t.ct.meta.body.clone()).context("no body")?;
+        for p in set.split(',').filter(|p| !p.trim().is_empty()) {
+            let (name, v) = p.split_once('=').with_context(|| format!("{p}: name=value"))?;
+            let i = b.slider(name.trim()).with_context(|| format!("no look slider {name}"))?;
+            n.sliders[i] = v.trim().parse()?;
+        }
+    }
     // Everyone else out of the way; the other the doer's size, so the
     // same joints fit both.
     let (dims, sliders) = live.cast.get(doer).map(|n| (n.a.dims, n.sliders)).context("doer")?;
@@ -925,6 +937,170 @@ fn poses(args: &[String]) -> Result<()> {
     if any_bad {
         println!("some actions fail their checks (framed red)");
     }
+    Ok(())
+}
+
+/// `pocket people`: a lineup of people to review how bodies and what they
+/// wear look, each alone on flat ground from the front, the side, the back
+/// and close at the face (`--views`). From a world, its characters
+/// (`--ids`, else the first people in it) in what they wear; without one,
+/// a person per `--look` set (`name=v,…;name=v,…`, laid over each). `--pose`
+/// plays roles on all of them (`crouch=0.6,reach_r=1`).
+fn people(args: &[String]) -> Result<()> {
+    let file = args.first().filter(|a| !a.starts_with("--")).map(PathBuf::from);
+    let out = flag(args, "--out").unwrap_or_else(|| "people.png".into());
+    let (tw, th) = match flag(args, "--size") {
+        Some(s) => {
+            let (a, b) = s.split_once('x').context("--size WxH")?;
+            (a.parse::<u32>()?, b.parse::<u32>()?)
+        }
+        None => (220, 400),
+    };
+    let parse_set = |s: &str| -> Result<Vec<(String, f32)>> {
+        s.split(',').filter(|p| !p.trim().is_empty()).map(|p| {
+            let (n, v) = p.split_once('=').with_context(|| format!("{p}: name=value"))?;
+            Ok((n.trim().to_string(), v.trim().parse::<f32>()?))
+        }).collect()
+    };
+    let looks: Vec<Vec<(String, f32)>> = match flag(args, "--look") {
+        Some(s) => s.split(';').map(parse_set).collect::<Result<_>>()?,
+        None => Vec::new(),
+    };
+    let pose = flag(args, "--pose").map(|s| parse_set(&s)).transpose()?.unwrap_or_default();
+    let views: Vec<String> = flag(args, "--views").unwrap_or_else(|| "front,side,back,face".into()).split(',').map(String::from).collect();
+    let path = match file.clone() {
+        Some(p) => p,
+        None => {
+            let dir = std::env::temp_dir().join(format!("pocket-people-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir)?;
+            let path = dir.join("people.pocket");
+            let db = db::Db::create(&path, 7, "a quiet valley to stand in", &serde_json::to_string(&world::Look::default())?)?;
+            db.kv_set("genesis", "done")?;
+            let v = db.with(|c| db::add_version(c, None, "region", "people", None))?;
+            for i in 0..looks.len().max(1) {
+                let persona = world::Persona { name: format!("P{i}"), species: "human".into(), age: 30, ..Default::default() };
+                db.with(|c| db::add_character(c, world::region_of(0.0, 0.0), &serde_json::to_string(&persona)?, 0.0, 0.0, v))?;
+            }
+            path
+        }
+    };
+    let l = load(&path)?;
+    let snap = l.snap.clone();
+    let t_game = 0.42 * render::sky::DAY_SECONDS;
+    let mut live = sim::Sim::new(l.db.clone(), snap.clone(), snap.spawn, 0.0, t_game, 1);
+    let mut ids: Vec<i64> = match flag(args, "--ids") {
+        Some(s) => s.split(',').map(|v| v.trim().parse::<i64>()).collect::<Result<_, _>>()?,
+        None => live.cast.npcs.iter().filter(|n| n.species.is_human()).map(|n| n.def.id).take(looks.len().max(6)).collect(),
+    };
+    if file.is_none() {
+        ids.truncate(looks.len().max(1));
+    }
+    let away = snap.spawn + Vec3::new(300.0, 0.0, 300.0);
+    for n in live.cast.npcs.iter_mut() {
+        n.a.pos = away;
+    }
+    let ground = {
+        // The flattest dry open spot near the spawn.
+        let t = &snap.terrain;
+        let mut best = (f32::MAX, snap.spawn);
+        for i in 0..600 {
+            let a = i as f32 * 2.399;
+            let r = (i as f32).sqrt() * 4.0;
+            let (x, z) = (snap.spawn.x + a.cos() * r, snap.spawn.z + a.sin() * r);
+            let p = Vec3::new(x, t.height(x, z), z);
+            let crowd = live.cache.items_near(&snap, p, 6.0).len() as f32 + snap.near_chunk(world::chunk_of(x, z)).filter(|q| (q.pos - p).length() < 12.0).count() as f32 * 3.0;
+            let score = (1.0 - t.normal(x, z).y) * 50.0 + r * 0.01 + crowd * 3.0 + if t.height(x, z) < t.water(x, z) + 0.5 { 100.0 } else { 0.0 };
+            if score < best.0 {
+                best = (score, Vec3::new(x, t.height(x, z), z));
+            }
+        }
+        best.1
+    };
+    let mut handle = match &l.gpu {
+        Some(g) => render::gpu::spawn(g.clone()),
+        None => render::cpu::spawn(),
+    };
+    let role = |name: &str| -> Option<usize> {
+        Some(match name {
+            "raise_l" => 0,
+            "raise_r" => 1,
+            "reach_l" => 2,
+            "reach_r" => 3,
+            "lean" => 4,
+            "head" => 5,
+            "crouch" => 6,
+            "grip" => 8,
+            _ => return None,
+        })
+    };
+    let (cols, rows) = (ids.len() as u32, views.len() as u32);
+    let mut sheet = vec![[40u8, 40, 44]; (cols * tw * rows * th) as usize];
+    for (ci, id) in ids.iter().enumerate() {
+        let height = {
+            let n = live.cast.get_mut(*id).with_context(|| format!("no character {id}"))?;
+            let body = snap.type_of(n.body_ty).or_else(|| snap.figure_type.and_then(|f| snap.type_of(f))).context("no body")?.clone();
+            let b = body.ct.meta.body.clone().context("not a body")?;
+            for (name, v) in looks.get(ci).into_iter().flatten() {
+                let i = b.slider(name).with_context(|| format!("no look slider {name}: {}", b.look.iter().map(|l| l.0.as_str()).collect::<Vec<_>>().join(", ")))?;
+                n.sliders[i] = *v;
+            }
+            let mut roles = [0.0f32; 9];
+            for (name, v) in &pose {
+                roles[role(name).with_context(|| format!("no role {name}"))?] = *v;
+            }
+            n.a.pos = ground;
+            n.a.yaw = 0.0;
+            n.a.gesture = None;
+            n.a.pose = roles;
+            n.a.rig = (!b.rig.is_empty()).then(|| {
+                let bones = sim::rig::Bones::of_body(&b);
+                Box::new(sim::rig::RigPose { joints: sim::rig::solve(&bones, &sim::rig::Targets { roles, ..Default::default() }), phase: 0.0, walk: 0.0 })
+            });
+            b.slider("height").map(|i| n.sliders[i]).unwrap_or(b.height).max(0.3)
+        };
+        for (ri, view) in views.iter().enumerate() {
+            let at = ground + Vec3::Y * height * 0.52;
+            let dist = height * 1.75;
+            let (eye, at) = match view.as_str() {
+                "side" => (at + Vec3::new(dist, 0.1, 0.0), at),
+                "back" => (at + Vec3::new(-dist * 0.3, 0.1, -dist), at),
+                "face" => {
+                    let f = ground + Vec3::Y * height * 0.93;
+                    (f + Vec3::new(0.2, 0.02, 0.95), f)
+                }
+                "top" => (at + Vec3::new(0.4, dist, 0.6), at),
+                _ => (at + Vec3::new(dist * 0.3, 0.1, dist), at),
+            };
+            let d = (at - eye).normalize();
+            let fov = if view == "face" { 0.5 } else { 0.72 };
+            let cam = render::Camera { pos: eye, yaw: d.x.atan2(d.z), pitch: d.y.asin(), fov_y: fov, roll: 0.0 };
+            let drawn = live.draw(cam.pos, render::VIEW_DIST);
+            let culled = world::cull::cull(&snap, &mut live.cache, &cam, tw as f32 / th as f32, &drawn.insts, &Default::default());
+            let light = render::sky::lighting(t_game, &snap.look.palette);
+            let sp = render::SceneParams { terrain: &snap.terrain, palette: &snap.look.palette, camera: cam, width: tw, height: th, pixel_aspect: 1.0, light, time: 0.0, frame: 0, shadows: l.gpu.is_some(), lights: &drawn.lights, weather: render::WeatherView::of(&live.wx, 0.0, false) };
+            let globals = render::build_globals(&sp, culled.insts.len(), culled.grid.as_ref());
+            let req = render::FrameRequest { id: 1, width: tw, height: th, globals, instances: culled.insts, holes: drawn.holes.clone(), grid: culled.grid, scene: snap.scene.clone(), terrain: snap.terrain.clone(), look: snap.look.clone() };
+            handle.tx.send(render::RenderMsg::Frame(Box::new(req)))?;
+            let f = handle.rx.recv_timeout(Duration::from_secs(60)).context("render timed out")?;
+            let (ox, oy) = (ci as u32 * tw, ri as u32 * th);
+            for y in 0..th.min(f.height) {
+                for x in 0..tw.min(f.width) {
+                    let edge = x < 2 || y < 2 || x >= tw - 2 || y >= th - 2;
+                    sheet[((oy + y) * cols * tw + ox + x) as usize] = if edge { [24, 24, 28] } else { render::unpack(f.pixels[(y * f.width + x) as usize]) };
+                }
+            }
+        }
+        if let Some(n) = live.cast.get_mut(*id) {
+            n.a.pos = away;
+        }
+        let name = live.cast.get(*id).map(|n| n.def.persona.name.clone()).unwrap_or_default();
+        println!("column {}: {id} {name}", ci + 1);
+    }
+    handle.shutdown();
+    let rgb: Vec<u8> = sheet.iter().flatten().copied().collect();
+    std::fs::write(&out, png::encode(cols * tw, rows * th, &rgb))?;
+    println!("{out} (rows: {})", views.join(", "));
     Ok(())
 }
 
