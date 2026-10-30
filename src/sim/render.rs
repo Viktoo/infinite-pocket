@@ -80,7 +80,13 @@ pub fn layer_inst(wearer: &GpuInst, body: &TypeEntry, layer: &TypeEntry, fx: [f3
     g.fx = fx;
     g.fx[FX_HIGHLIGHT] = wearer.fx[FX_HIGHLIGHT];
     g.cuts = Default::default();
+    // On a rigged body, it follows the same joints.
+    let rig = wearer.rig_at();
     g.set_holes(0, 0, 0);
+    g.tilt[3] = 0.0;
+    if let Some(at) = rig {
+        g.set_rig(at);
+    }
     g
 }
 
@@ -287,6 +293,9 @@ impl Sim {
                     if let Some(q) = n.a.sway(self.t, n.hurt()) {
                         g.set_tilt(q);
                     }
+                    if let Some(j) = self.joints_of(&n.a, body) {
+                        super::rig::push_rig(&mut g, &j, &mut holes);
+                    }
                     // A touch's glow shows as light. The dark's own beings
                     // (whose touch harms, but who don't think) are black whatever colours their body has:
                     // only their eyes show (the parts marked glow()), always, and red
@@ -325,7 +334,7 @@ impl Sim {
             }
         }
         // The other travelers, in what they wear.
-        for (id, g) in self.draw_travelers(cam, view) {
+        for (id, g) in self.draw_travelers(cam, view, &mut holes) {
             for t in worn.get(&id).map(|v| v.as_slice()).unwrap_or(&[]) {
                 let (Some(body), Some(ty)) = (self.own_body_type(), self.snap.type_of(t.type_id)) else { continue };
                 insts.push(self.worn_inst(&g, body, ty, look(&t.props)));
@@ -333,8 +342,11 @@ impl Sim {
             insts.push(g);
         }
         // The traveler's own body, seen from inside, in what they wear.
-        let own = eye.and_then(|c| self.own_view(c));
-        if let Some(v) = &own {
+        let mut own = eye.and_then(|c| self.own_view(c));
+        if let Some(v) = &mut own {
+            if let Some(j) = &v.joints {
+                super::rig::push_rig(&mut v.inst, j, &mut holes);
+            }
             insts.push(v.inst);
             for t in worn.get(&ActorId::Player).map(|v| v.as_slice()).unwrap_or(&[]) {
                 let Some(ty) = self.snap.type_of(t.type_id) else { continue };
@@ -422,6 +434,10 @@ impl Sim {
                         g.set_holes(holes.len(), more.len(), bores.len());
                         holes.extend_from_slice(more);
                         holes.extend(bores.iter().flat_map(|b| [[b[0], b[1], b[2], b[3]], [b[4], b[5], b[6], b[7]]]));
+                    }
+                    // A rigged body lying as a thing (remains): posed by its roles.
+                    if let Some(j) = self.thing_joints(t, ty) {
+                        super::rig::push_rig(&mut g, &j, &mut holes);
                     }
                     insts.push(g);
                     // Remains wear what the living body wore.

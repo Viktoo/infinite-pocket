@@ -9,9 +9,36 @@ pub const ID: &str = "__TID__";
 
 pub fn emit(m: &Module) -> String {
     let mut s = String::new();
+    // A rigged body's joints: posed (the frame's rig block), else at rest.
+    if uses_joint(&m.sdf.body) || uses_joint(&m.color.body) {
+        let rest = m.meta.body.as_ref().map(rest_joints).unwrap_or(REST_JOINTS);
+        let pts: Vec<String> = rest.iter().map(|p| format!("vec3f({}, {}, {})", num(p[0]), num(p[1]), num(p[2]))).collect();
+        let _ = writeln!(s, "fn joint_T{ID}(k: Params, i: f32) -> vec3f {{\n  let j = u32(clamp(round(i), 0.0, 21.0));\n  if (k.rig != 0u) {{ return hole(k.rig - 1u + j).xyz; }}\n  var r = array<vec3f, 22>({});\n  return r[j];\n}}", pts.join(", "));
+    }
     func(&mut s, &m.sdf, "sdf", "f32");
     func(&mut s, &m.color, "color", "vec3f");
     s
+}
+
+/// Whether statements call `joint()` anywhere.
+fn uses_joint(stmts: &[Stmt]) -> bool {
+    fn e(x: &Expr) -> bool {
+        match &x.kind {
+            ExprKind::Call(api::Api::Joint, _) => true,
+            ExprKind::Call(_, a) => a.iter().any(e),
+            ExprKind::Comp(a, _) | ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Truthy(a) => e(a),
+            ExprKind::Bin(_, a, b) | ExprKind::Cmp(_, a, b) | ExprKind::Logic(_, a, b) => e(a) || e(b),
+            ExprKind::Cond(c, a, b) => e(c) || e(a) || e(b),
+            _ => false,
+        }
+    }
+    stmts.iter().any(|st| match st {
+        Stmt::Let { init: x, .. } | Stmt::Assign { value: x, .. } | Stmt::Return(x) | Stmt::SetState { value: x, .. } | Stmt::SetProp { value: x, .. } => e(x),
+        Stmt::If { cond, then, els } => e(cond) || uses_joint(then) || uses_joint(els),
+        Stmt::For { body, .. } => uses_joint(body),
+        Stmt::Effect { arg, .. } => arg.as_ref().is_some_and(e),
+        Stmt::End => false,
+    })
 }
 
 fn func(s: &mut String, f: &Func, name: &str, ret: &str) {
@@ -133,6 +160,7 @@ fn expr(f: &Func, e: &Expr) -> String {
         }
         ExprKind::Logic(and, a, b) => format!("({} {} {})", expr(f, a), if *and { "&&" } else { "||" }, expr(f, b)),
         ExprKind::Cond(c, a, b) => format!("select({}, {}, {})", expr(f, b), expr(f, a), expr(f, c)),
+        ExprKind::Call(api::Api::Joint, args) => format!("joint_T{ID}(k, {})", args.first().map(|x| expr(f, x)).unwrap_or_else(|| "0.0".into())),
         ExprKind::Call(a, args) => {
             let parts: Vec<String> = args.iter().map(|x| expr(f, x)).collect();
             format!("{}({})", api::wgsl_name(*a), parts.join(", "))

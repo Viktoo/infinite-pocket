@@ -68,6 +68,7 @@ const USAGE: &str = "Infinite Pocket — living worlds, written as code
   Any of the above with --shot OUT.png [--size 1600x1000] [--scale 2] [--after SECS] [--keys esc,down] [--keys-at SECS]
   runs unseen for a while, presses the keys a second before the end, and saves the window as a PNG.
 
+  pocket poses [FILE] [--action NAME] [--compare] [--out FILE.png] [--size 180x240]   (a review sheet: every action at six frames from two angles; failed checks framed red)
   pocket snapshot FILE --at x,z,yawDeg [--size 120x40] [--ascii|--blocks] [--mono] [--time HOUR] [--weather NAME] [--pitch DEG] [--hands POSE]
                        [--lift M] [--phase ID=RAD,…] [--face [ID] [--dist M] [--turn DEG] [--look name=v,…] [--talk 0-1] [--blink 0-1] [--clock S] [--open]]  (a portrait of a character)
   pocket record FILE --at x,z,yawDeg --out DIR [--lift M] [--pitch DEG] [--to x,z,yawDeg [--to-lift M] [--to-pitch DEG]]
@@ -162,6 +163,7 @@ fn run(args: Vec<String>) -> Result<()> {
             None => session(Start::Title, None, None, shot),
         },
         Some("snapshot") => snapshot(&args[1..]),
+        Some("poses") => poses(&args[1..]),
         Some("record") => record::cli(&args[1..]),
         Some("describe") => describe(&args[1..]),
         Some("bench") => bench(&args[1..]),
@@ -737,6 +739,192 @@ fn snapshot(args: &[String]) -> Result<()> {
         return Ok(());
     }
     print!("{}", app::frame_to_text(&f, ascii, mono, term::truecolor() || std::env::var("COLORTERM").is_err()));
+    Ok(())
+}
+
+/// The review sheet of actions: each played by a rigged person at six
+/// frames, from the front and the side (and, `--compare`, as the old role
+/// maths had it), in one PNG grid; frames whose checks fail are framed in
+/// red and their faults printed. Without a world file, a bare one is made.
+fn poses(args: &[String]) -> Result<()> {
+    use sim::actor::{GestureKind, library};
+    use sim::rig::{CHECK_AT, Stage, check};
+    let file = args.first().filter(|a| !a.starts_with("--")).map(PathBuf::from);
+    let out = flag(args, "--out").unwrap_or_else(|| "poses.png".into());
+    let (tw, th) = match flag(args, "--size") {
+        Some(s) => {
+            let (a, b) = s.split_once('x').context("--size WxH")?;
+            (a.parse::<u32>()?, b.parse::<u32>()?)
+        }
+        None => (180, 240),
+    };
+    let compare = has(args, "--compare");
+    let builtin = ["wave", "bow", "nod", "point", "cheer", "shrug", "dance", "sit", "handshake", "high_five", "hug", "kiss", "pet", "punch", "grab", "throw", "touch"];
+    let mut names: Vec<String> = builtin.iter().map(|s| s.to_string()).collect();
+    let more: Vec<String> = library().iter().map(|g| g.name.clone()).filter(|n| !names.contains(n)).collect();
+    names.extend(more);
+    // The gaits, through one cycle.
+    names.extend(["walk", "run"].map(String::from));
+    if let Some(a) = flag(args, "--action") {
+        names.retain(|n| *n == a);
+        if names.is_empty() {
+            names.push(a);
+        }
+    }
+    // A world to stand them in: the one given, or a bare valley made now
+    // with a person, another and a cat in it.
+    let path = match file {
+        Some(p) => p,
+        None => {
+            let dir = std::env::temp_dir().join(format!("pocket-poses-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir)?;
+            let path = dir.join("poses.pocket");
+            let db = db::Db::create(&path, 7, "a quiet valley to stand in", &serde_json::to_string(&world::Look::default())?)?;
+            db.kv_set("genesis", "done")?;
+            let v = db.with(|c| db::add_version(c, None, "region", "poses", None))?;
+            for (name, species) in [("Model", "human"), ("Other", "human"), ("Cat", "cat")] {
+                let persona = world::Persona { name: name.into(), species: species.into(), age: 30, ..Default::default() };
+                db.with(|c| db::add_character(c, world::region_of(0.0, 0.0), &serde_json::to_string(&persona)?, 0.0, 0.0, v))?;
+            }
+            path
+        }
+    };
+    let l = load(&path)?;
+    let snap = l.snap.clone();
+    let t_game = 0.42 * render::sky::DAY_SECONDS;
+    let mut live = sim::Sim::new(l.db.clone(), snap.clone(), snap.spawn, 0.0, t_game, 1);
+    let humans: Vec<i64> = live.cast.npcs.iter().filter(|n| n.species.is_human()).map(|n| n.def.id).collect();
+    let cat = live.cast.npcs.iter().find(|n| !n.species.is_human() && n.a.dims.height < 0.8).map(|n| n.def.id);
+    let (&doer, other) = (humans.first().context("the world has no person to pose")?, humans.get(1).copied());
+    // Everyone else out of the way; the other the doer's size, so the
+    // same joints fit both.
+    let (dims, sliders) = live.cast.get(doer).map(|n| (n.a.dims, n.sliders)).context("doer")?;
+    for n in live.cast.npcs.iter_mut() {
+        n.a.pos = snap.spawn + Vec3::new(200.0, 0.0, 200.0);
+        if Some(n.def.id) == other {
+            n.a.dims = dims;
+            n.sliders[0] = sliders[0];
+            n.sliders[1] = sliders[1];
+        }
+    }
+    let ground = {
+        // The flattest dry spot near the spawn.
+        let t = &snap.terrain;
+        let mut best = (f32::MAX, snap.spawn);
+        for i in 0..2000 {
+            let a = i as f32 * 2.399;
+            let r = (i as f32).sqrt() * 3.0;
+            let (x, z) = (snap.spawn.x + a.cos() * r, snap.spawn.z + a.sin() * r);
+            let score = (1.0 - t.normal(x, z).y) * 50.0 + r * 0.01 + if t.height(x, z) < t.water(x, z) + 0.5 { 100.0 } else { 0.0 };
+            if score < best.0 {
+                best = (score, Vec3::new(x, t.height(x, z), z));
+            }
+        }
+        best.1
+    };
+    let mut handle = match &l.gpu {
+        Some(g) => render::gpu::spawn(g.clone()),
+        None => render::cpu::spawn(),
+    };
+    let rows_per = if compare { 3 } else { 2 };
+    let (cols, rows) = (CHECK_AT.len() as u32, names.len() as u32 * rows_per);
+    let mut sheet = vec![[40u8, 40, 44]; (cols * tw * rows * th) as usize];
+    let bones = sim::rig::Bones::of(&lang::ir::REST_JOINTS);
+    let mut any_bad = false;
+    for (ai, name) in names.iter().enumerate() {
+        let gait = matches!(name.as_str(), "walk" | "run").then(|| sim::rig::Gait::at(if name == "walk" { 1.3 } else { 3.2 }, 1.0));
+        let Some(kind) = GestureKind::named(name).or(gait.map(|_| GestureKind::Nod)) else {
+            println!("{name}: no such action");
+            continue;
+        };
+        let g = sim::actor::custom_gesture(kind);
+        let mut stage = g.as_ref().map(Stage::for_action);
+        let mut faults = sim::rig::Faults::default();
+        for (fi, u) in CHECK_AT.iter().enumerate() {
+            let (targets, joints) = match (stage.as_mut(), gait) {
+                (_, Some(mut g)) => {
+                    g.phase = u * std::f32::consts::TAU;
+                    let t = sim::rig::Targets { gait: Some(g), ..Default::default() };
+                    let j = sim::rig::solve(&bones, &t);
+                    (t, j)
+                }
+                (Some(st), None) => st.solve(kind, *u),
+                (None, None) => {
+                    let t = sim::rig::Targets { roles: kind.rig_pose(*u, 0.0), ..Default::default() };
+                    let j = sim::rig::solve(&bones, &t);
+                    (t, j)
+                }
+            };
+            let f = check(&bones, &targets, &joints, false);
+            let bad = !f.ok();
+            faults.worst(&f);
+            for row in 0..rows_per {
+                let legacy = row == 2;
+                // Pose the doer (and the other) for this frame.
+                {
+                    let n = live.cast.get_mut(doer).context("doer")?;
+                    n.a.pos = ground;
+                    n.a.yaw = 0.0;
+                    n.a.gesture = None;
+                    n.a.pose = if legacy && gait.is_none() { kind.pose(*u, 0.0) } else { targets.roles };
+                    let j = if legacy { sim::rig::solve_legacy(&bones, &n.a.pose, if gait.is_some() { u * std::f32::consts::TAU } else { 0.0 }) } else { joints };
+                    n.a.rig = Some(Box::new(sim::rig::RigPose { joints: j, phase: 0.0, walk: 0.0 }));
+                }
+                if let (Some(o), Some(st)) = (other, stage.as_ref()) {
+                    let n = live.cast.get_mut(o).context("other")?;
+                    match &st.other {
+                        Some(oj) if !legacy => {
+                            n.a.pos = ground + Vec3::new(0.0, 0.0, st.gap);
+                            n.a.yaw = std::f32::consts::PI;
+                            n.a.rig = Some(Box::new(sim::rig::RigPose { joints: oj.map(|p| Vec3::new(-p.x, p.y, st.gap - p.z)), phase: 0.0, walk: 0.0 }));
+                        }
+                        _ => n.a.pos = ground + Vec3::new(200.0, 0.0, 200.0),
+                    }
+                }
+                if let (Some(c), Some(st)) = (cat, stage.as_ref()) {
+                    let n = live.cast.get_mut(c).context("cat")?;
+                    n.a.pos = if st.animal.is_some() && !legacy { ground + Vec3::new(0.0, 0.0, st.gap) } else { ground + Vec3::new(200.0, 0.0, 200.0) };
+                    n.a.yaw = std::f32::consts::FRAC_PI_2;
+                }
+                // From the front, a little to its right; and from its right side.
+                let (eye, at) = if row == 1 { (ground + Vec3::new(3.0, 1.1, 0.4), ground + Vec3::new(0.0, 0.85, 0.35)) } else { (ground + Vec3::new(1.6, 1.3, 2.9), ground + Vec3::new(0.0, 0.85, 0.3)) };
+                let d = (at - eye).normalize();
+                let cam = render::Camera { pos: eye, yaw: d.x.atan2(d.z), pitch: d.y.asin(), fov_y: 0.72, roll: 0.0 };
+                let drawn = live.draw(cam.pos, render::VIEW_DIST);
+                let aspect = tw as f32 / th as f32;
+                let culled = world::cull::cull(&snap, &mut live.cache, &cam, aspect, &drawn.insts, &Default::default());
+                let light = render::sky::lighting(t_game, &snap.look.palette);
+                let sp = render::SceneParams { terrain: &snap.terrain, palette: &snap.look.palette, camera: cam, width: tw, height: th, pixel_aspect: 1.0, light, time: 0.0, frame: 0, shadows: l.gpu.is_some(), lights: &drawn.lights, weather: render::WeatherView::of(&live.wx, 0.0, false) };
+                let globals = render::build_globals(&sp, culled.insts.len(), culled.grid.as_ref());
+                let req = render::FrameRequest { id: 1, width: tw, height: th, globals, instances: culled.insts, holes: drawn.holes.clone(), grid: culled.grid, scene: snap.scene.clone(), terrain: snap.terrain.clone(), look: snap.look.clone() };
+                handle.tx.send(render::RenderMsg::Frame(Box::new(req)))?;
+                let f = handle.rx.recv_timeout(Duration::from_secs(60)).context("render timed out")?;
+                let (ox, oy) = (fi as u32 * tw, (ai as u32 * rows_per + row) * th);
+                for y in 0..th.min(f.height) {
+                    for x in 0..tw.min(f.width) {
+                        let mut c = render::unpack(f.pixels[(y * f.width + x) as usize]);
+                        let edge = x < 3 || y < 3 || x >= tw - 3 || y >= th - 3;
+                        if edge {
+                            c = if bad && !legacy { [220, 40, 40] } else { [24, 24, 28] };
+                        }
+                        sheet[((oy + y) * cols * tw + ox + x) as usize] = c;
+                    }
+                }
+            }
+        }
+        let mark = if faults.ok() { "ok" } else { "FAILS" };
+        any_bad |= !faults.ok();
+        let what = if faults.ok() { String::new() } else { format!(": {}", faults.describe()) };
+        println!("rows {}-{}: {name} {mark}{what}", ai as u32 * rows_per + 1, ai as u32 * rows_per + rows_per);
+    }
+    handle.shutdown();
+    let rgb: Vec<u8> = sheet.iter().flatten().copied().collect();
+    std::fs::write(&out, png::encode(cols * tw, rows * th, &rgb))?;
+    println!("{} ({} actions; columns: progress {:?}; rows: front, side{})", out, names.len(), CHECK_AT, if compare { ", old maths" } else { "" });
+    if any_bad {
+        println!("some actions fail their checks (framed red)");
+    }
     Ok(())
 }
 

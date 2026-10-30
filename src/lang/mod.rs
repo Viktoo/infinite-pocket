@@ -167,6 +167,21 @@ pub fn compile(source: &str) -> Result<CompiledType, Vec<Diag>> {
         progs[i] = Some(vm::compile_behavior(f, n).map_err(tr)?);
     }
     let [tick, use_fn, touch] = progs;
+    // joint() is for rigged bodies, whose rest pose it gives when unposed.
+    let (mut sdf, mut color, mut parts) = (sdf, color, parts);
+    let jointed = [Some(&sdf), Some(&color), parts.as_ref()].into_iter().flatten().any(|p| p.calls(api::Api::Joint));
+    if jointed {
+        // A layer worn on a rigged body follows its wearer's joints.
+        let rest = match module.meta.body.as_ref().filter(|b| !b.rig.is_empty()) {
+            Some(b) => ir::rest_joints(b),
+            None if module.meta.fits.is_some() => ir::REST_JOINTS,
+            None => return Err(vec![Diag::new(Stage::Allowlist, 0, "joint() is for rigged bodies (meta.body rig: \"biped\") and what is worn on them".into())]),
+        };
+        let rest = std::sync::Arc::new(rest);
+        for p in [Some(&mut sdf), Some(&mut color), parts.as_mut()].into_iter().flatten() {
+            p.rest = Some(rest.clone());
+        }
+    }
     let carved = wgsl.contains("api_subtract") || wgsl.contains("api_smooth_subtract") || source.contains("subtract(") || cuts_by_max(source);
     Ok(CompiledType { meta: module.meta, source: source.to_string(), wgsl, sdf, color, parts, tick, use_fn, touch, prop_names: module.prop_names, carved })
 }

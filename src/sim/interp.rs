@@ -315,6 +315,8 @@ pub struct Interp {
     pub held_events: HashMap<u64, Vec<(ActorId, String, Value)>>,
     /// Gestures being written: request id → (who, toward whom, name).
     pub gestures: HashMap<u64, (ActorId, Option<Target>, String)>,
+    /// Gestures sent back once to be written again (they failed their checks).
+    pub gestures_redone: std::collections::HashSet<String>,
     /// Species' own versions of gestures already asked for (name@species).
     pub variants_asked: std::collections::HashSet<String>,
     /// Species whose own body was asked for (see `ask_species_bodies`).
@@ -1469,7 +1471,9 @@ impl Sim {
         }
     }
 
-    /// A gesture's keyframes arrived: learn it, keep it, and do it.
+    /// A gesture's keyframes arrived: check it on a person, learn it, keep
+    /// it, and do it. One that fails its checks goes back once with what
+    /// went wrong; failing again, the library's nearest action is used.
     pub fn on_gesture_built(&mut self, id: u64, result: Result<Value, String>) {
         let Some((who, to, name)) = self.interp.gestures.remove(&id) else { return };
         let g = result.and_then(|v| {
@@ -1477,6 +1481,29 @@ impl Sim {
             g.name = name.clone();
             Ok(g)
         });
+        // A person's (or anyone's shared) version is checked on the rig.
+        let g = match g {
+            Ok(g) if !name.contains('@') => {
+                let faults = super::actor::register_gesture(g.clone()).map(super::rig::check_action);
+                match faults {
+                    Ok(f) if !f.ok() && self.interp.gestures_redone.insert(name.clone()) => {
+                        let again = self.next_id();
+                        self.interp.gestures.insert(again, (who, to, name.clone()));
+                        let tried = serde_json::to_string(&g).unwrap_or_default();
+                        let body = format!("Your first try was:\n{tried}\nPlayed on a person, it went wrong: {}. Write it again so it works.", f.describe());
+                        let at = self.actor(who).map(|a| a.pos).unwrap_or_default();
+                        self.request(super::Request::BuildGesture { id: again, name, body }, at);
+                        return;
+                    }
+                    Ok(f) if !f.ok() => {
+                        crate::log::info(format!("gesture '{name}' fails its checks again ({}); the library's nearest is used", f.describe()));
+                        Ok(super::actor::nearest_action(&g))
+                    }
+                    _ => Ok(g),
+                }
+            }
+            other => other,
+        };
         match g.and_then(|g| super::actor::register_gesture(g.clone()).map(|k| (k, g))) {
             Ok((k, g)) => {
                 super::persist::save_gesture(&self.db, &g);

@@ -47,6 +47,7 @@ pub mod pick;
 pub mod props;
 pub mod remains;
 pub mod render;
+pub mod rig;
 pub mod rooms;
 pub mod rules;
 pub mod scorer;
@@ -442,6 +443,8 @@ pub struct Sim {
     pub climbs: Vec<climb::Climb>,
     /// Placed shapes with spots on them (beds, benches, stoves), and where (see `spots`).
     pub spot_insts: Vec<(i64, Vec3)>,
+    /// Rigged body types' bones, by type (see `rig`).
+    rig_bones: parking_lot::Mutex<HashMap<u32, Arc<rig::Bones>>>,
     /// Places kept for those on their way to them (a bed for the night), until when.
     pub spot_claims: HashMap<ActorId, (spots::SpotRef, f64)>,
     /// How far above its anchor each spot's surface is, by type and anchor.
@@ -538,6 +541,7 @@ impl Sim {
             spot_insts: spots::insts_with_spots(&snap),
             spot_tops: Default::default(),
             spot_claims: Default::default(),
+            rig_bones: Default::default(),
             levels: Default::default(),
             level_ways: Default::default(),
             paths: Default::default(),
@@ -994,6 +998,7 @@ impl Sim {
         self.mark_work();
         self.step_actors(dt);
         self.step_travelers(dt);
+        self.pose_rigs(dt);
         self.place_hands();
         self.update_riders();
         self.update_spots(dt);

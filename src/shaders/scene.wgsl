@@ -13,11 +13,17 @@ var<private> ncand: u32;
 var<private> dither: f32;
 
 fn inst_params(i: Inst) -> Params {
+  // A rig's joints ride in the frame's holes after the instance's own.
+  let hb = bitcast<u32>(i.tilt.w);
+  var rig = 0u;
+  if ((hb >> 31u) != 0u) {
+    rig = 1u + ((hb >> 13u) & 0x3FFFFu) + ((hb >> 7u) & 63u) + 2u * (hb & 127u);
+  }
   return Params(i.k0.x, i.k0.y, i.k0.z, i.k0.w, i.k1.x, i.k1.y, i.k1.z, i.k1.w,
                 i.s0.x, i.s0.y, i.s0.z, i.s0.w, i.s1.x, i.s1.y, i.s1.z, i.s1.w, i.s2.x, i.s2.y, i.s2.z, i.s2.w,
                 i.look[0].x, i.look[0].y, i.look[0].z, i.look[0].w, i.look[1].x, i.look[1].y, i.look[1].z, i.look[1].w,
                 i.look[2].x, i.look[2].y, i.look[2].z, i.look[2].w, i.look[3].x, i.look[3].y, i.look[3].z, i.look[3].w,
-                i.look[4].x, i.look[4].y, i.look[4].z, i.look[4].w);
+                i.look[4].x, i.look[4].y, i.look[4].z, i.look[4].w, rig);
 }
 
 // Rotate v by the unit quaternion (q, w) with w = sqrt(1 - |q|^2).
@@ -76,10 +82,10 @@ fn shape_sdf(i: Inst, lp: vec3f) -> f32 {
   }
   // Its many small holes only matter right at its surface: further out the
   // distance without them is still a safe step. Where they are rides in
-  // the tilt's spare w: start << 13 | cuts << 7 | bores.
+  // the tilt's spare w: rigged << 31 | start << 13 | cuts << 7 | bores.
   let hb = bitcast<u32>(i.tilt.w);
-  if (hb != 0u && d < 0.05) {
-    let at = hb >> 13u;
+  if ((hb & 0x7FFFFFFFu) != 0u && d < 0.05) {
+    let at = (hb >> 13u) & 0x3FFFFu;
     let cuts = (hb >> 7u) & 63u;
     for (var c = 0u; c < cuts; c = c + 1u) {
       d = max(d, -cut_sdf(hole(at + c), lp));

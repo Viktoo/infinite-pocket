@@ -69,12 +69,31 @@ pub fn probe(t: &CompiledType) -> Result<ProbeReport, Vec<Diag>> {
     Ok(rep)
 }
 
+/// A rigged body's joints for the roles in `k` (none for other bodies).
+pub fn posed_joints(body: &super::ir::Body, k: &[f32; crate::lang::vm::K_LEN]) -> Option<[[f32; 3]; 22]> {
+    if body.rig.is_empty() {
+        return None;
+    }
+    let mut roles = [0.0f32; 9];
+    roles.copy_from_slice(&k[8..17]);
+    let b = crate::sim::rig::Bones::of_body(body);
+    let j = crate::sim::rig::solve(&b, &crate::sim::rig::Targets { roles, ..Default::default() });
+    Some(j.map(|v| v.to_array()))
+}
+
+/// Its distances at `pts` with its body posed as `k` says (a rigged body's
+/// joints solved once for the pose).
+fn posed_sdf<'a>(t: &CompiledType, body: &super::ir::Body, pts: impl IntoIterator<Item = &'a [f32; 3]>, k: &[f32; crate::lang::vm::K_LEN]) -> Vec<f32> {
+    let j = posed_joints(body, k);
+    super::vm::with_rig(j.as_ref(), || pts.into_iter().map(|p| t.sdf(*p, k)).collect())
+}
+
 /// A body must answer to every role it lists, and stay sound in any pose and
 /// at the ends of its look sliders.
 fn probe_body(t: &CompiledType, body: &super::ir::Body, k: &[f32; crate::lang::vm::K_LEN]) -> Result<(), Vec<Diag>> {
     use super::ir::ROLES;
     let pts: Vec<[f32; 3]> = sample_points(t.meta.bounds).into_iter().step_by(5).collect();
-    let base: Vec<f32> = pts.iter().map(|p| t.sdf(*p, k)).collect();
+    let base: Vec<f32> = posed_sdf(t, body, &pts, k);
     let mut dead = Vec::new();
     for (i, role) in ROLES.iter().enumerate() {
         if !body.has_role(role) {
@@ -92,9 +111,11 @@ fn probe_body(t: &CompiledType, body: &super::ir::Body, k: &[f32; crate::lang::v
             }
             let mut closed = out;
             closed[8 + i] = 1.0;
-            sample_points(t.meta.bounds).iter().filter(|p| (t.sdf(**p, &closed) - t.sdf(**p, &out)).abs() > 0.005).count()
+            let all = sample_points(t.meta.bounds);
+            let (a, b) = (posed_sdf(t, body, &all, &closed), posed_sdf(t, body, &all, &out));
+            a.iter().zip(&b).filter(|(x, y)| (*x - *y).abs() > 0.005).count()
         } else {
-            pts.iter().zip(&base).filter(|(p, d)| (t.sdf(**p, &kk) - **d).abs() > 0.01).count()
+            posed_sdf(t, body, &pts, &kk).iter().zip(&base).filter(|(x, d)| (*x - **d).abs() > 0.01).count()
         };
         if changed == 0 {
             dead.push(*role);
@@ -116,12 +137,22 @@ fn probe_body(t: &CompiledType, body: &super::ir::Body, k: &[f32; crate::lang::v
             }
         }
         kk[7] = 1.3 * v;
-        poses.push(kk);
+        poses.push((kk, "its most extreme pose and look".to_string()));
     }
-    for kk in &poses {
-        if let Err(mut d) = probe_with(t, kk) {
+    // Each posture it holds its own way: sound, in its bounds, and doing something.
+    for (name, d) in &body.postures {
+        let mut kk = *k;
+        kk[8..16].copy_from_slice(&d.roles);
+        if d.roles.iter().any(|v| v.abs() > 0.05) && posed_sdf(t, body, &pts, &kk).iter().zip(&base).all(|(x, b)| (*x - *b).abs() <= 0.01) && d.tilt == [0.0; 3] {
+            return Err(vec![Diag::new(Stage::Probe, 0, format!("meta.body.postures.{name} changes nothing in sdf; give it roles the shape answers to, or a tilt"))]);
+        }
+        poses.push((kk, format!("its {name} posture")));
+    }
+    for (kk, what) in &poses {
+        let j = posed_joints(body, kk);
+        if let Err(mut d) = super::vm::with_rig(j.as_ref(), || probe_with(t, kk)) {
             for x in &mut d {
-                x.msg = format!("in its most extreme pose and look: {}", x.msg);
+                x.msg = format!("in {what}: {}", x.msg);
             }
             return Err(d);
         }

@@ -73,6 +73,8 @@ pub struct OwnView {
     /// Body frame → world: turn, and where its origin is.
     rot: Quat,
     origin: Vec3,
+    /// A rigged body's joints in this pose (the arms brought into view).
+    pub joints: Option<super::rig::Joints>,
 }
 
 impl OwnView {
@@ -192,13 +194,30 @@ impl Sim {
         a.pos = origin;
         let mut g = super::npc::body_inst(&a, &body, &self.own_sliders(), 0.0);
         g.set_tilt(Quat::from_rotation_x(-(cam.pitch + LIFT)));
+        // Rigged, the arms in view are the same joints, solved for this pose
+        // (the legs on their own walk); the hands are where those put them.
+        let joints = self.bones_for(&body).map(|b| {
+            let gait = self.player.rig.as_ref().map(|r| {
+                let mut g = super::rig::Gait::at(self.player.moved / self.frame_dt.max(1e-3) / d.ratio.max(0.05), b.k);
+                g.phase = r.phase;
+                g.weight = r.walk;
+                g
+            });
+            super::rig::solve(&b, &super::rig::Targets { roles: a.pose, gait, ..Default::default() })
+        });
+        if let Some(j) = &joints {
+            let k = g.k();
+            let s = g.pos_scale[3];
+            let rig = super::rig::arrays(j);
+            a.hands = crate::lang::vm::with_rig(Some(&rig), || body.ct.part(0, &k).map(|r| [r * s, body.ct.part(1, &k).unwrap_or(r) * s]));
+        }
         // Cut in the shape's own units: the head about the eye, and the
         // chest and shoulders below it (an arm at rest is there too).
         let eye = d.eye / d.scale.max(1e-3);
         let k = eye / 1.65;
         g.cuts[0] = [0.0, eye, 0.0, 0.27 * k];
         g.cuts[1] = [0.0, eye * 0.76, -0.2 * k, -0.42 * k];
-        Some(OwnView { inst: g, body, actor: a, rot, origin })
+        Some(OwnView { inst: g, body, actor: a, rot, origin, joints })
     }
 }
 

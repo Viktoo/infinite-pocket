@@ -460,7 +460,9 @@ impl super::Sim {
             let g = n.gpu(body);
             let k = g.k();
             let s = g.pos_scale[3];
-            n.a.hands = body.ct.part(0, &k).map(|r| [r * s, body.ct.part(1, &k).unwrap_or(r) * s]);
+            // A rigged body's hands are where its joints have them.
+            let rig = n.a.rig.as_ref().map(|r| super::rig::arrays(&r.joints));
+            n.a.hands = crate::lang::vm::with_rig(rig.as_ref(), || body.ct.part(0, &k).map(|r| [r * s, body.ct.part(1, &k).unwrap_or(r) * s]));
         }
     }
 }

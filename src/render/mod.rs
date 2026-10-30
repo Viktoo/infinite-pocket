@@ -118,6 +118,9 @@ pub struct GpuInst {
     pub look: [[f32; 4]; 5],
 }
 
+/// The tilt's spare w bit saying a rig block follows its holes.
+const RIGGED: u32 = 1 << 31;
+
 /// Cuts kept in each instance; more go in the frame's shared holes.
 pub const MAX_CUTS: usize = 4;
 /// The most cuts, and bores, one thing keeps (cuts past it merge with the nearest).
@@ -242,11 +245,36 @@ impl GpuInst {
     /// start << 13 | cuts << 7 | bores.
     pub fn set_holes(&mut self, at: usize, cuts: usize, bores: usize) {
         let (cuts, bores) = (cuts.min(MAX_HOLES - MAX_CUTS), bores.min(MAX_HOLES));
-        self.tilt[3] = f32::from_bits(((at as u32) << 13) | ((cuts as u32) << 7) | bores as u32);
+        let rig = self.tilt[3].to_bits() & RIGGED;
+        self.tilt[3] = f32::from_bits(rig | (((at as u32) & 0x3FFFF) << 13) | ((cuts as u32) << 7) | bores as u32);
     }
     pub fn holes(&self) -> (usize, usize, usize) {
         let b = self.tilt[3].to_bits();
-        ((b >> 13) as usize, ((b >> 7) & 63) as usize, (b & 127) as usize)
+        (((b >> 13) & 0x3FFFF) as usize, ((b >> 7) & 63) as usize, (b & 127) as usize)
+    }
+    /// A rigged body's posed joints are in the frame's holes, right after
+    /// its own cuts and bores (`rig_at`): set before they are pushed.
+    pub fn set_rig(&mut self, holes_len: usize) {
+        let (at, cuts, bores) = self.holes();
+        let b = if cuts + bores == 0 { ((holes_len as u32) & 0x3FFFF) << 13 } else { self.tilt[3].to_bits() & !RIGGED };
+        debug_assert!(cuts + bores == 0 || at + cuts + 2 * bores == holes_len, "a rig follows its own holes");
+        self.tilt[3] = f32::from_bits(b | RIGGED);
+    }
+    /// Where its posed joints start in the frame's holes, if it is rigged.
+    pub fn rig_at(&self) -> Option<usize> {
+        let (at, cuts, bores) = self.holes();
+        (self.tilt[3].to_bits() & RIGGED != 0).then_some(at + cuts + 2 * bores)
+    }
+    /// Its distance (as `sdf`) with its posed joints read from `holes`.
+    pub fn sdf_in(&self, ct: &crate::lang::CompiledType, p: Vec3, holes: &[[f32; 4]]) -> f32 {
+        let rig = self.rig_of(holes);
+        crate::lang::vm::with_rig(rig.as_ref(), || self.sdf(ct, p))
+    }
+    /// Its posed joints, read from the frame's holes.
+    pub fn rig_of(&self, holes: &[[f32; 4]]) -> Option<[[f32; 3]; 22]> {
+        let at = self.rig_at()?;
+        let block = holes.get(at..at + 22)?;
+        Some(std::array::from_fn(|i| [block[i][0], block[i][1], block[i][2]]))
     }
     /// The yaw turn of a local offset (no tilt, no scale).
     fn yaw_out(&self, l: Vec3) -> Vec3 {

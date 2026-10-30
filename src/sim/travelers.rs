@@ -241,7 +241,7 @@ impl Sim {
     }
 
     /// The other travelers' bodies, near `cam`, as the world sees them.
-    pub(super) fn draw_travelers(&self, cam: Vec3, view: f32) -> Vec<(ActorId, GpuInst)> {
+    pub(super) fn draw_travelers(&self, cam: Vec3, view: f32, holes: &mut Vec<[f32; 4]>) -> Vec<(ActorId, GpuInst)> {
         let Some(body) = self.own_body_type() else { return Vec::new() };
         let mut out = Vec::new();
         for t in self.travelers.values() {
@@ -253,6 +253,9 @@ impl Sim {
             g.set_face(0.0, shut, (self.t % 3600.0) as f32 + t.no as f32);
             if let Some(q) = t.a.sway(self.t, 0.0) {
                 g.set_tilt(q);
+            }
+            if let Some(j) = self.joints_of(&t.a, body) {
+                super::rig::push_rig(&mut g, &j, holes);
             }
             out.push((ActorId::Traveler(t.no), g));
         }

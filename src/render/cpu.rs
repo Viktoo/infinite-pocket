@@ -12,6 +12,8 @@ struct Scene<'a> {
     g: &'a Globals,
     terrain: &'a Terrain,
     insts: Vec<(GpuInst, Arc<TypeEntry>)>,
+    /// The frame's holes (rigged bodies' joints among them).
+    holes: &'a [[f32; 4]],
 }
 
 fn v3(a: [f32; 4]) -> Vec3 {
@@ -21,7 +23,7 @@ fn v3(a: [f32; 4]) -> Vec3 {
 impl Scene<'_> {
     fn inst_sdf(&self, i: usize, p: Vec3) -> f32 {
         let (gi, ty) = &self.insts[i];
-        gi.sdf(&ty.ct, p)
+        gi.sdf_in(&ty.ct, p, self.holes)
     }
 
     fn map(&self, p: Vec3, cands: &[usize]) -> (f32, Option<usize>) {
@@ -193,7 +195,8 @@ impl Scene<'_> {
                         )
                         .normalize_or_zero();
                         let (gi, ty) = &self.insts[i];
-                        let (c, g) = ty.ct.color_glow(gi.to_local(p), &gi.k());
+                        let rig = gi.rig_of(self.holes);
+                        let (c, g) = crate::lang::vm::with_rig(rig.as_ref(), || ty.ct.color_glow(gi.to_local(p), &gi.k()));
                         let base = Vec3::from(c).clamp(Vec3::ZERO, Vec3::ONE);
                         let lit = if ty.ct.marks_glow() { g } else { 1.0 };
                         let fx = gi.fx;
@@ -257,7 +260,7 @@ fn pack(c: Vec3) -> u32 {
 pub fn render(req: &FrameRequest, terrain: &Terrain, palette: &crate::terrain::Palette, scene: &SceneTypes) -> Vec<u32> {
     let g = &req.globals;
     let insts: Vec<(GpuInst, Arc<TypeEntry>)> = req.instances.iter().filter_map(|i| scene.types.get(&i.info[0]).map(|t| (*i, t.clone()))).collect();
-    let sc = Scene { g, terrain, insts };
+    let sc = Scene { g, terrain, insts, holes: &req.holes };
     let (w, h) = (req.width as usize, req.height as usize);
     let mut px = vec![0u32; w * h];
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(16);

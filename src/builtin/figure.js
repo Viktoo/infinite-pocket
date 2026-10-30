@@ -25,16 +25,23 @@
 // z = nose (0 narrow with a high bridge … 1 broad with a low bridge).
 // Clothes are shells a little outside the skin, so taking one off (its
 // slider to 0) shows what is under it.
-// Roles (live pose): s0/s1 = left/right arm raised sideways (0 down … 1 up),
-// s2/s3 = left/right arm reaching forward (0 … 1), s4 = lean forward (radians),
-// s5 = head nod, s6 = crouch (0 … 1), s8 = grip (0 open hands … 1 fists).
+// Its limbs are a rig (meta.body.rig): the engine solves where its joints
+// are each frame (joint(i): 0 pelvis, 1 spine, 2 chest, 3 neck, 4 head, 5 a
+// point before the face, 6/7 shoulders, 8/9 elbows, 10/11 wrists, 12/13
+// hands, 14/15 hips, 16/17 knees, 18/19 ankles, 20/21 toes; left first, in
+// the 1.75 m frame) from the roles and what it is doing, and the shape is
+// drawn round them: the torso along pelvis to neck, the head on the neck,
+// each arm and leg along its bones. Roles (live pose, played through the
+// rig): s0/s1 = left/right arm raised sideways (0 down … 1 up), s2/s3 =
+// left/right arm reaching forward (0 … 1), s4 = lean forward (radians),
+// s5 = head down, s6 = crouch (0 … 1), s8 = grip (0 open hands … 1 fists).
 // The engine also poses the face: s9 = mouth open (talking), s10 = eyes shut
 // (a blink, sleep), s11 = a clock in seconds that hair stirs with.
 // parts(i, _, _, k): where the right hand (0), left hand (1), the middle of
-// the head (2) and of the chest (3) are in this pose, by the same maths.
+// the head (2) and of the chest (3) are in this pose, from the joints.
 export const meta = { name: "figure", bounds: [0.95, 2.4, 0.95], tags: ["builtin", "figure", "body"],
   body: { height: 1.75, eye: 1.65, radius: 0.35, reach: 2.4, grip: [0.3, 1.0, 0.3],
-          roles: ["raise", "reach", "lean", "head", "crouch", "grip"], gait: "biped", arms: true,
+          roles: ["raise", "reach", "lean", "head", "crouch", "grip"], gait: "biped", arms: true, rig: "biped",
           look: { height: [1.3, 2.0], build: [0.7, 1.4], skin: [0, 1], top: [0, 1.2], bottom: [0, 1.2],
                   shape: [0, 1], hair: [0, 1], hair_color: [0, 1], hair_style: [0, 1], top_shade: [0, 1], bottom_shade: [0, 1],
                   top_cover: [0, 1, 0.75], sleeves: [0, 1, 0.8], neckline: [0, 1, 0.35], skirt: [0, 1, 0], legs: [0, 1, 1],
@@ -48,13 +55,23 @@ export function sdf(x, y, z, k) {
   const px = x / h;
   const py = y / h;
   const pz = z / h;
+  const p = vec3(px, py, pz);
   const crouch = clamp(k.s6, 0, 1);
-  const hip = 0.9 - crouch * 0.38;
   const still = 1 - clamp(max(k.s2, k.s3) * 2 + crouch, 0, 1);
-  const sw = sin(k.f) * 0.32 * (1 - crouch);
-  const kz = crouch * 0.32;
-  const ky = 0.5 - crouch * 0.12;
   const th = 0.009;
+  // The torso's frame, pelvis to neck, square to the shoulders.
+  const P = joint(0);
+  const N = joint(3);
+  let up = N - P;
+  up = up / max(length3(up.x, up.y, up.z), 0.001);
+  let rt = joint(7) - joint(6);
+  rt = rt - up * (rt.x * up.x + rt.y * up.y + rt.z * up.z);
+  rt = rt / max(length3(rt.x, rt.y, rt.z), 0.001);
+  const fw = vec3(rt.y * up.z - rt.z * up.y, rt.z * up.x - rt.x * up.z, rt.x * up.y - rt.y * up.x);
+  const dp = p - P;
+  const ux = dp.x * rt.x + dp.y * rt.y + dp.z * rt.z;
+  const uy = dp.x * up.x + dp.y * up.y + dp.z * up.z + 0.9;
+  const uz = dp.x * fw.x + dp.y * fw.y + dp.z * fw.z;
   // What is worn.
   const tc = clamp(k.m, 0, 1);
   const sk = clamp(k.p, 0, 1);
@@ -63,45 +80,67 @@ export function sdf(x, y, z, k) {
   const uw = clamp(k.t, 0, 1);
   const band = tc > 0.04 && tc <= 0.28;
   const hem = tc > 0.28 ? mix(1.17, 0.72, (tc - 0.28) / 0.72) : 1.19;
-  // Legs: thigh, calf and foot, each in trousers (or boots) as far as they go.
+  // Legs: thigh, calf and foot along the bones, each in trousers (or
+  // boots) as far as they go, by how high on the leg it is standing.
   const lx = (0.09 + 0.012 * fem) * w;
   const legEnd = lg > 0.04 ? 0.88 - lg * 0.8 : 9;
   const boot = sh > 0.55 ? 0.1 + (sh - 0.55) * 0.95 : 0.0;
   let legs = 10;
   for (let i = 0; i < 2; i++) {
     const side = i * 2 - 1;
-    const s = sw * side;
-    const ax = side * lx;
-    const thigh = capsule(px, py, pz, ax, hip, 0, ax * 0.95, ky, kz - s * 0.5, (0.078 + 0.008 * fem) * w);
-    const calf = capsule(px, py, pz, ax * 0.95, ky, kz - s * 0.5, ax, 0.1, -s, 0.056 * w);
+    const wide = vec3(side * (lx - 0.09), 0, 0);
+    const Hp = joint(14 + i) + wide;
+    const K = joint(16 + i) + wide;
+    const A = joint(18 + i) + wide;
+    const T = joint(20 + i) + wide;
+    const ta = K - Hp;
+    const tq = p - Hp;
+    const t1 = clamp((tq.x * ta.x + tq.y * ta.y + tq.z * ta.z) / max(ta.x * ta.x + ta.y * ta.y + ta.z * ta.z, 0.0001), 0, 1);
+    const thigh = length3(tq.x - ta.x * t1, tq.y - ta.y * t1, tq.z - ta.z * t1) - (0.078 + 0.008 * fem) * w;
+    const ca = A - K;
+    const cq = p - K;
+    const t2 = clamp((cq.x * ca.x + cq.y * ca.y + cq.z * ca.z) / max(ca.x * ca.x + ca.y * ca.y + ca.z * ca.z, 0.0001), 0, 1);
+    const calf = length3(cq.x - ca.x * t2, cq.y - ca.y * t2, cq.z - ca.z * t2) - 0.056 * w;
     let leg = smoothUnion(thigh, calf, 0.04);
+    const lh = thigh < calf ? mix(0.9, 0.5, t1) : mix(0.5, 0.1, t2);
     // Trousers over the legs; boots up the calf.
-    leg = min(leg, max(leg - th, legEnd - py));
-    leg = min(leg, max(leg - th * 1.4, py - boot));
+    leg = min(leg, max(leg - th, legEnd - lh));
+    leg = min(leg, max(leg - th * 1.4, lh - boot));
+    // The foot in its own frame: along it (fz), up from its sole (fy).
     let foot = 10;
-    if (py < 0.3) {
-      foot = capsule(px, py, pz, ax, 0.07, -s - 0.02, ax * 1.05, 0.04, -s + 0.13, 0.038 * w);
-      foot = smoothUnion(foot, sphere(px - ax, py - 0.045, pz + s, 0.045), 0.03);
+    const q = p - A;
+    if (length3(q.x, q.y, q.z) < 0.3) {
+      const f = T - A;
+      const fl = max(length2(f.x, f.z), 0.001);
+      const dd = atan2(f.y, fl) + 0.397;
+      const cs = cos(dd);
+      const ss = sin(dd);
+      const hx = f.x / fl;
+      const hz = f.z / fl;
+      const qy = -(q.x * hx + q.z * hz) * ss + q.y * cs;
+      const qz = (q.x * hx + q.z * hz) * cs + q.y * ss;
+      const qx = q.x * hz - q.z * hx;
+      foot = capsule(qx, qy, qz, 0, -0.03, -0.02, side * 0.0045, -0.06, 0.13, 0.038 * w);
+      foot = smoothUnion(foot, sphere(qx, qy + 0.055, qz, 0.045), 0.03);
       if (sh > 0.3) {
         foot = foot - th * 1.6;
       } else if (sh > 0.08) {
         // A sandal: a sole under the foot.
-        foot = min(foot, max(foot - th * 1.6, py - 0.025));
+        foot = min(foot, max(foot - th * 1.6, qy + 0.075));
       }
     }
     legs = min(legs, smoothUnion(leg, foot, 0.02));
   }
-  // Hips, seat and belly, in the legs' frame.
+  // Hips, seat and belly, about the pelvis.
+  const bx = px - P.x;
+  const by = py - P.y;
+  const bz = pz - P.z;
   const pelvis = smoothUnion(
-    ellipsoid(px, py - hip - 0.06, pz + 0.005, (0.15 + 0.03 * fem) * w, 0.12, 0.1 * w),
-    min(sphere(px - lx * 0.8, py - hip + 0.01, pz + 0.055, (0.075 + 0.015 * fem) * w), sphere(px + lx * 0.8, py - hip + 0.01, pz + 0.055, (0.075 + 0.015 * fem) * w)),
+    ellipsoid(bx, by - 0.06, bz + 0.005, (0.15 + 0.03 * fem) * w, 0.12, 0.1 * w),
+    min(sphere(bx - lx * 0.8, by + 0.01, bz + 0.055, (0.075 + 0.015 * fem) * w), sphere(bx + lx * 0.8, by + 0.01, bz + 0.055, (0.075 + 0.015 * fem) * w)),
     0.04
   );
-  // Upper body: lean forward around the hip.
-  const q = rotX(px, py - hip, pz, -clamp(k.s4, -0.3, 0.6));
-  const ux = q.x;
-  const uy = q.y + 0.9;
-  const uz = q.z;
+  // Upper body, in the torso's frame.
   const sx = (0.24 - 0.035 * fem) * w;
   const chest = ellipsoid(ux, uy - 1.3, uz + 0.012 * (1 - fem), (0.165 - 0.028 * fem) * w, 0.17, (0.1 - 0.012 * (1 - fem)) * w);
   const belly = ellipsoid(ux, uy - 1.08, uz, (0.135 - 0.025 * fem) * w, 0.15, 0.092 * w);
@@ -146,41 +185,49 @@ export function sdf(x, y, z, k) {
     cover = min(cover, max(1.19 - uy, uy - 1.33));
   }
   torso = min(torso, max(torso - th, cover));
-  // Arms: each from the shoulder, narrowing to the wrist; past it, a hand:
+  // Arms: each along its bones, narrowing to the wrist; past it, a hand:
   // a flat palm, four fingers curling under as the grip closes, and a thumb.
   // Drawn in full only near the hand; from afar, a knob. Sleeves cover
   // the arm from the shoulder as far as they go.
-  const la = clamp(k.s0, 0, 1) * 3.0;
-  const ra = clamp(k.s1, 0, 1) * 3.0;
-  const lf = clamp(k.s2, 0, 1) * 1.45;
-  const rf = clamp(k.s3, 0, 1) * 1.45;
   const sl = tc > 0.28 ? 0.04 + clamp(k.n, 0, 1) * 0.92 : 0;
   const sl0 = nk > 0.85 ? 0.14 : 0;
   const g = clamp(k.s8, 0, 1);
   let arms = 10;
   for (let i = 0; i < 2; i++) {
     const side = i * 2 - 1;
-    const a1 = i == 0 ? la : ra;
-    const f1 = i == 0 ? lf : rf;
-    const hx = side * (sx + 0.04 * w + 0.56 * sin(a1));
-    const hy = 1.42 - 0.56 * cos(a1) * cos(f1);
-    const hz = 0.56 * cos(a1) * sin(f1) + side * sw * 0.8 * still;
-    const ax = side * sx;
-    const al = max(length3(hx - ax, hy - 1.42, hz), 0.001);
-    const dx = (hx - ax) / al;
-    const dy = (hy - 1.42) / al;
-    const dz = hz / al;
-    // The forearm narrows to the wrist.
-    const t = ((ux - ax) * dx + (uy - 1.42) * dy + uz * dz) / al;
-    const tw = clamp(t, 0, 1 - 0.05 / al);
-    let arm = length3(ux - ax - dx * tw * al, uy - 1.42 - dy * tw * al, uz - dz * tw * al) - (0.05 - 0.007 * fem) * w * (1 - 0.42 * smoothstep(0.45, 1, tw));
+    // A broader build holds its arms further out.
+    const off = rt * (side * (sx + 0.04 * w - 0.28));
+    const S = joint(6 + i) + off;
+    const E = joint(8 + i) + off;
+    const W = joint(10 + i) + off;
+    const Hd = joint(12 + i) + off;
+    const ar = (0.05 - 0.007 * fem) * w;
+    const ua = E - S;
+    const uq = p - S;
+    const t1 = clamp((uq.x * ua.x + uq.y * ua.y + uq.z * ua.z) / max(ua.x * ua.x + ua.y * ua.y + ua.z * ua.z, 0.0001), 0, 1);
+    const da = length3(uq.x - ua.x * t1, uq.y - ua.y * t1, uq.z - ua.z * t1) - ar;
+    const fa = W - E;
+    const fq = p - E;
+    const t2 = clamp((fq.x * fa.x + fq.y * fa.y + fq.z * fa.z) / max(fa.x * fa.x + fa.y * fa.y + fa.z * fa.z, 0.0001), 0, 1);
+    const db = length3(fq.x - fa.x * t2, fq.y - fa.y * t2, fq.z - fa.z * t2) - ar * (1 - 0.42 * smoothstep(0.45, 1, 0.5 + 0.5 * t2));
+    let arm = smoothUnion(da, db, 0.015);
+    // How far along the arm, shoulder (0) to wrist (1).
+    const t = da < db ? 0.5 * t1 : 0.5 + 0.5 * t2;
     arm = min(arm, max(arm - th, sl > 0 ? max(t - sl, sl0 - t) : 9));
-    const near = length3(ux - hx, uy - hy, uz - hz);
+    const hx = Hd.x;
+    const hy = Hd.y;
+    const hz = Hd.z;
+    const near = length3(px - hx, py - hy, pz - hz);
     if (near > 0.22) {
       arms = min(arms, arm);
       // Never past the hand: an open one reaches further.
       arms = min(arms, near - 0.06 - (1 - g) * 0.09);
     } else {
+      const hd = Hd - E;
+      const al = max(length3(hd.x, hd.y, hd.z), 0.001);
+      const dx = hd.x / al;
+      const dy = hd.y / al;
+      const dz = hd.z / al;
       // Palm-down: from "down and a little back", made square to the arm.
       const rd = -dy - 0.3 * dz;
       let nx = -dx * rd;
@@ -195,9 +242,9 @@ export function sdf(x, y, z, k) {
       const bz = dx * ny - dy * nx;
       // The hand is drawn in its own frame: s across the knuckles, v out of
       // the palm, u along the fingers.
-      const qx = ux - hx;
-      const qy = uy - hy;
-      const qz = uz - hz;
+      const qx = px - hx;
+      const qy = py - hy;
+      const qz = pz - hz;
       const hs = qx * bx + qy * by + qz * bz;
       const hv = qx * nx + qy * ny + qz * nz;
       const hu = qx * dx + qy * dy + qz * dz;
@@ -270,20 +317,28 @@ export function sdf(x, y, z, k) {
   const tun = tc > 0.82 ? (0.86 - hem) : 0;
   const drop = max(sk > 0.04 ? 0.12 + sk * 0.86 : 0, tun);
   if (drop > 0.01) {
-    const top0 = hip + 0.13;
+    // Over the knees as they come forward.
+    const kz = (joint(16).z + joint(17).z) * 0.5 - P.z;
+    const top0 = P.y + 0.13;
     const r0 = (0.155 + 0.03 * fem) * w;
     const r1 = r0 + 0.03 + 0.2 * min(drop, 0.7) * (1 - crouch * 0.5);
     const hh = drop * 0.5;
     const tt = clamp((top0 - py) / max(drop, 0.01), 0, 1);
-    const sz = pz - sw * 0.12 * tt - kz * tt;
-    body = min(body, cappedCone(px, py - top0 + hh, sz * 1.18, hh, r1, r0) / 1.18);
+    const sz = bz - kz * tt * 0.8;
+    body = min(body, cappedCone(bx, py - top0 + hh, sz * 1.18, hh, r1, r0) / 1.18);
   }
-  // The head, nodding about the neck.
-  const nod = clamp(k.s5, -1, 1);
-  const hq = rotX(ux, uy - 1.56, uz, nod * 0.35);
-  const hx = hq.x;
-  const hy = hq.y - 0.06;
-  const hz = hq.z;
+  // The head, on the neck, the way the face points.
+  const H = joint(4);
+  let hu = H - N;
+  hu = hu / max(length3(hu.x, hu.y, hu.z), 0.001);
+  let hf = joint(5) - H;
+  hf = hf - hu * (hf.x * hu.x + hf.y * hu.y + hf.z * hu.z);
+  hf = hf / max(length3(hf.x, hf.y, hf.z), 0.001);
+  const hr0 = vec3(hu.y * hf.z - hu.z * hf.y, hu.z * hf.x - hu.x * hf.z, hu.x * hf.y - hu.y * hf.x);
+  const dh = p - H;
+  const hx = dh.x * hr0.x + dh.y * hr0.y + dh.z * hr0.z;
+  const hy = dh.x * hu.x + dh.y * hu.y + dh.z * hu.z;
+  const hz = dh.x * hf.x + dh.y * hf.y + dh.z * hf.z;
   const hl = clamp(k.h, 0, 1);
   const style = clamp(k.j, 0, 1);
   const curly = style > 0.3 && style < 0.65 ? 1 : 0;
@@ -394,14 +449,24 @@ export function color(x, y, z, k) {
   const w = clamp(k.b, 0.7, 1.4);
   const fem = smoothstep(0.3, 0.7, k.g);
   const crouch = clamp(k.s6, 0, 1);
-  const hip = 0.9 - crouch * 0.38;
   const px = x / h;
   const py = y / h;
   const pz = z / h;
-  const q = rotX(px, py - hip, pz, -clamp(k.s4, -0.3, 0.6));
-  const ux = q.x;
-  const uy = q.y + 0.9;
-  const uz = q.z;
+  const p = vec3(px, py, pz);
+  // The torso's frame, as sdf() has it.
+  const P = joint(0);
+  const N = joint(3);
+  let up = N - P;
+  up = up / max(length3(up.x, up.y, up.z), 0.001);
+  let rt = joint(7) - joint(6);
+  rt = rt - up * (rt.x * up.x + rt.y * up.y + rt.z * up.z);
+  rt = rt / max(length3(rt.x, rt.y, rt.z), 0.001);
+  const fw = vec3(rt.y * up.z - rt.z * up.y, rt.z * up.x - rt.x * up.z, rt.x * up.y - rt.y * up.x);
+  const dp = p - P;
+  const ux = dp.x * rt.x + dp.y * rt.y + dp.z * rt.z;
+  const uy = dp.x * up.x + dp.y * up.y + dp.z * up.z + 0.9;
+  const uz = dp.x * fw.x + dp.y * fw.y + dp.z * fw.z;
+  const hip = P.y;
   // Skin: pale … brown … deep brown, rosy or golden beneath.
   const tone = clamp(k.c, 0, 1);
   const warm = clamp(k.x, 0, 1);
@@ -436,11 +501,17 @@ export function color(x, y, z, k) {
   const hem = tc > 0.28 ? mix(1.17, 0.72, (tc - 0.28) / 0.72) : 1.19;
   const topp = topc;
   // The head.
-  const nod = clamp(k.s5, -1, 1);
-  const hq = rotX(ux, uy - 1.56, uz, nod * 0.35);
-  const hx = hq.x;
-  const hy = hq.y - 0.06;
-  const hz = hq.z;
+  const H = joint(4);
+  let hu = H - N;
+  hu = hu / max(length3(hu.x, hu.y, hu.z), 0.001);
+  let hf = joint(5) - H;
+  hf = hf - hu * (hf.x * hu.x + hf.y * hu.y + hf.z * hu.z);
+  hf = hf / max(length3(hf.x, hf.y, hf.z), 0.001);
+  const hr0 = vec3(hu.y * hf.z - hu.z * hf.y, hu.z * hf.x - hu.x * hf.z, hu.x * hf.y - hu.y * hf.x);
+  const dh = p - H;
+  const hx = dh.x * hr0.x + dh.y * hr0.y + dh.z * hr0.z;
+  const hy = dh.x * hu.x + dh.y * hu.y + dh.z * hu.z;
+  const hz = dh.x * hf.x + dh.y * hf.y + dh.z * hf.z;
   const hl = clamp(k.h, 0, 1);
   const style = clamp(k.j, 0, 1);
   const curly = style > 0.3 && style < 0.65 ? 1 : 0;
@@ -495,7 +566,7 @@ export function color(x, y, z, k) {
       return hairc * (0.85 + 0.3 * noise3(hx * 120, hy * 120, hz * 120));
     }
   }
-  if (hr < 0.2 && uy > 1.47) {
+  if (hr < 0.2 && (uy > 1.47 || hy > -0.1)) {
     const open = clamp(k.s9, 0, 1);
     const shut = clamp(k.s10, 0, 1);
     // Hair on the skull.
@@ -587,68 +658,116 @@ export function color(x, y, z, k) {
     return face;
   }
   // A skirt or a tunic's tail.
-  const sw = sin(k.f) * 0.32 * (1 - crouch);
-  const kz = crouch * 0.32;
   const tun = tc > 0.82 ? (0.86 - hem) : 0;
   const drop = max(sk > 0.04 ? 0.12 + sk * 0.86 : 0, tun);
   if (drop > 0.01) {
-    const top0 = hip + 0.13;
+    const kz = (joint(16).z + joint(17).z) * 0.5 - P.z;
+    const top0 = P.y + 0.13;
     const r0 = (0.155 + 0.03 * fem) * w;
     const r1 = r0 + 0.03 + 0.2 * min(drop, 0.7) * (1 - crouch * 0.5);
     const hh = drop * 0.5;
     const tt = clamp((top0 - py) / max(drop, 0.01), 0, 1);
-    const sz = pz - sw * 0.12 * tt - kz * tt;
-    if (cappedCone(px, py - top0 + hh, sz * 1.18, hh, r1, r0) / 1.18 < 0.02) {
+    const sz = pz - P.z - kz * tt * 0.8;
+    if (cappedCone(px - P.x, py - top0 + hh, sz * 1.18, hh, r1, r0) / 1.18 < 0.02) {
       const c = sk > 0.04 && sk * 0.86 + 0.12 >= tun ? botc : topp;
       return py < top0 - drop + 0.02 ? mix(c, trimc, 0.5) : c;
     }
   }
-  // Feet and shoes.
-  if (py < 0.13) {
-    if (sh > 0.3) {
-      return mix(rgb(52, 38, 30), trimc, 0.3) * (py < 0.022 ? 0.6 : 1.0);
+  // The nearest limb, and how far along it: an arm (0 shoulder … 1 wrist,
+  // past 1 the hand), a leg (its height standing, 0.9 hip … 0.1 ankle;
+  // the foot below that).
+  const sx = (0.24 - 0.035 * fem) * w;
+  const lx = (0.09 + 0.012 * fem) * w;
+  let armd = 9;
+  let armt = 0;
+  let handd = 9;
+  let legd = 9;
+  let legh = 0;
+  for (let i = 0; i < 2; i++) {
+    const side = i * 2 - 1;
+    const off = rt * (side * (sx + 0.04 * w - 0.28));
+    const S = joint(6 + i) + off;
+    const E = joint(8 + i) + off;
+    const Hd = joint(12 + i) + off;
+    const ua = E - S;
+    const uq = p - S;
+    const t1 = clamp((uq.x * ua.x + uq.y * ua.y + uq.z * ua.z) / max(ua.x * ua.x + ua.y * ua.y + ua.z * ua.z, 0.0001), 0, 1);
+    const da = length3(uq.x - ua.x * t1, uq.y - ua.y * t1, uq.z - ua.z * t1);
+    const fa = Hd - E;
+    const fq = p - E;
+    const t2 = clamp((fq.x * fa.x + fq.y * fa.y + fq.z * fa.z) / max(fa.x * fa.x + fa.y * fa.y + fa.z * fa.z, 0.0001), 0, 1.3);
+    const db = length3(fq.x - fa.x * min(t2, 1), fq.y - fa.y * min(t2, 1), fq.z - fa.z * min(t2, 1));
+    if (min(da, db) < armd) {
+      armd = min(da, db);
+      armt = da < db ? 0.5 * t1 : 0.5 + 0.5 * t2 * 1.1;
     }
-    if (sh > 0.08 && py < 0.03) {
+    // Past the wrist, along the forearm: the hand.
+    const W = joint(10 + i) + off;
+    const fl = max(length3(fa.x, fa.y, fa.z), 0.001);
+    const past = ((px - W.x) * fa.x + (py - W.y) * fa.y + (pz - W.z) * fa.z) / fl;
+    if (past > -0.004) {
+      handd = min(handd, length3(px - Hd.x, py - Hd.y, pz - Hd.z));
+    }
+    const wide = vec3(side * (lx - 0.09), 0, 0);
+    const Hp = joint(14 + i) + wide;
+    const K = joint(16 + i) + wide;
+    const A = joint(18 + i) + wide;
+    const T = joint(20 + i) + wide;
+    const ta = K - Hp;
+    const tq = p - Hp;
+    const s1 = clamp((tq.x * ta.x + tq.y * ta.y + tq.z * ta.z) / max(ta.x * ta.x + ta.y * ta.y + ta.z * ta.z, 0.0001), 0, 1);
+    const dt = length3(tq.x - ta.x * s1, tq.y - ta.y * s1, tq.z - ta.z * s1);
+    const ca = A - K;
+    const cq = p - K;
+    const s2 = clamp((cq.x * ca.x + cq.y * ca.y + cq.z * ca.z) / max(ca.x * ca.x + ca.y * ca.y + ca.z * ca.z, 0.0001), 0, 1);
+    const dc = length3(cq.x - ca.x * s2, cq.y - ca.y * s2, cq.z - ca.z * s2);
+    const fo = T - A;
+    const fq2 = p - A;
+    const s3 = clamp((fq2.x * fo.x + fq2.y * fo.y + fq2.z * fo.z) / max(fo.x * fo.x + fo.y * fo.y + fo.z * fo.z, 0.0001), -0.4, 1);
+    const df = length3(fq2.x - fo.x * s3, fq2.y - fo.y * s3, fq2.z - fo.z * s3) - 0.02;
+    const dl = min(dt, min(dc, df));
+    if (dl < legd) {
+      legd = dl;
+      legh = df <= min(dt, dc) ? 0.06 + 0.04 * (1 - clamp(s3 * 3, 0, 1)) * 0 : dt < dc ? mix(0.9, 0.5, s1) : mix(0.5, 0.1, s2);
+      if (df <= min(dt, dc)) {
+        // The sole and toe darker; up the heel the shoe's own colour.
+        legh = length3(fq2.x, fq2.y, fq2.z) < 0.03 ? 0.11 : 0.05 - 0.035 * clamp(-fq2.y / 0.08, 0, 1);
+      }
+    }
+  }
+  // Feet and shoes.
+  if (legd < armd && legh < 0.13) {
+    if (sh > 0.3) {
+      return mix(rgb(52, 38, 30), trimc, 0.3) * (legh < 0.022 ? 0.6 : 1.0);
+    }
+    if (sh > 0.08 && legh < 0.03) {
       return rgb(96, 70, 48);
     }
     return skin;
   }
-  // Arms: sleeve as far as it goes, then the hand.
-  if (py > 0.6) {
-    const sx = (0.24 - 0.035 * fem) * w;
+  // The hands, then the arms: sleeve as far as it goes.
+  if (handd < 0.15 && handd < legd + 0.05) {
+    return skin;
+  }
+  if (armd < legd && armd < 0.066 * w + 0.02 && uy > 0.6) {
     const sl = tc > 0.28 ? 0.04 + clamp(k.n, 0, 1) * 0.92 : 0;
     const sl0 = nk > 0.85 ? 0.14 : 0;
-    for (let i = 0; i < 2; i++) {
-      const side = i * 2 - 1;
-      const ra = clamp(i == 0 ? k.s0 : k.s1, 0, 1) * 3.0;
-      const rf = clamp(i == 0 ? k.s2 : k.s3, 0, 1) * 1.45;
-      const hx2 = side * (sx + 0.04 * w + 0.56 * sin(ra));
-      const hy2 = 1.42 - 0.56 * cos(ra) * cos(rf);
-      const hz2 = 0.56 * cos(ra) * sin(rf) + side * sw * 0.8 * still;
-      const ax = hx2 - side * sx;
-      const ay = hy2 - 1.42;
-      const al2 = max(ax * ax + ay * ay + hz2 * hz2, 0.0001);
-      const t = clamp(((ux - side * sx) * ax + (uy - 1.42) * ay + uz * hz2) / al2, 0, 1.4);
-      const off = length3(ux - side * sx - ax * min(t, 1), uy - 1.42 - ay * min(t, 1), uz - hz2 * min(t, 1));
-      if (off < 0.066 * w || (t > 0.95 && off < 0.15)) {
-        if (sl <= 0 || t > sl || t < sl0) {
-          return skin;
-        }
-        return mix(topp, trimc, t > sl - 0.035 && sl < 0.9 ? 0.6 : 0);
-      }
+    if (sl <= 0 || armt > sl || armt < sl0) {
+      return skin;
     }
+    return mix(topp, trimc, armt > sl - 0.035 && sl < 0.9 ? 0.6 : 0);
   }
   // Legs: trousers as far as they go, boots up the calf.
-  if (py < hip - 0.04) {
+  if (legd < 0.1 * w && legd < armd && (uy < 0.86 || legh < 0.84)) {
     const legEnd = lg > 0.04 ? 0.88 - lg * 0.8 : 9;
     const boot = sh > 0.55 ? 0.1 + (sh - 0.55) * 0.95 : 0.0;
-    if (py < boot) {
+    if (legh < boot) {
       return mix(rgb(52, 38, 30), trimc, 0.3);
     }
-    if (py > legEnd) {
-      return py < legEnd + 0.02 ? botc * 0.85 : botc;
+    if (legh > legEnd) {
+      return legh < legEnd + 0.02 ? botc * 0.85 : botc;
     }
-    if (uw > 0.5 && py > hip - 0.1) {
+    if (uw > 0.5 && legh > 0.8) {
       return under;
     }
     return skin;
@@ -685,22 +804,20 @@ export function parts(x, y, z, k) {
   const h = clamp(k.a, 1.3, 2.0) / 1.75;
   const w = clamp(k.b, 0.7, 1.4);
   const fem = smoothstep(0.3, 0.7, k.g);
-  const crouch = clamp(k.s6, 0, 1);
-  const hip = 0.9 - crouch * 0.38;
-  // In the torso's own frame (leaning with it), as sdf() draws them.
-  let u = vec3(0, 1.25, 0.02);
-  if (x < 1.5) {
-    const side = x < 0.5 ? 1 : -1;
-    const a1 = (x < 0.5 ? clamp(k.s1, 0, 1) : clamp(k.s0, 0, 1)) * 3.0;
-    const f1 = (x < 0.5 ? clamp(k.s3, 0, 1) : clamp(k.s2, 0, 1)) * 1.45;
-    const still = 1 - clamp(max(k.s2, k.s3) * 2 + crouch, 0, 1);
-    const sw = sin(k.f) * 0.32 * (1 - crouch);
-    const sx = (0.24 - 0.035 * fem) * w;
-    u = vec3(side * (sx + 0.04 * w + 0.56 * sin(a1)), 1.42 - 0.56 * cos(a1) * cos(f1), 0.56 * cos(a1) * sin(f1) + side * sw * 0.8 * still);
+  // The hands (as the arms are drawn, a broader build's further out), the
+  // head, and the chest on the torso's line.
+  const sx = (0.24 - 0.035 * fem) * w;
+  const P = joint(0);
+  const N = joint(3);
+  let rt = joint(7) - joint(6);
+  rt = rt / max(length3(rt.x, rt.y, rt.z), 0.001);
+  let u = P + (N - P) * 0.53;
+  if (x < 0.5) {
+    u = joint(13) + rt * (sx + 0.04 * w - 0.28);
+  } else if (x < 1.5) {
+    u = joint(12) - rt * (sx + 0.04 * w - 0.28);
   } else if (x < 2.5) {
-    const c = rotX(0, 0.06, 0, -clamp(k.s5, -1, 1) * 0.35);
-    u = vec3(c.x, c.y + 1.56, c.z);
+    u = joint(4);
   }
-  const p = rotX(u.x, u.y - 0.9, u.z, clamp(k.s4, -0.3, 0.6));
-  return vec3(p.x, p.y + hip, p.z) * h;
+  return u * h;
 }

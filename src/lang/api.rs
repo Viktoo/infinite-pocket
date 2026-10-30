@@ -80,6 +80,8 @@ pub enum Api {
     Length2,
     Length3,
     Mod,
+    /// joint(i): where joint `i` of a rigged body is now (see `ir::JOINTS`).
+    Joint,
 }
 
 /// Names the model may call. Variadic/overloaded names resolve in `resolve`.
@@ -88,7 +90,7 @@ pub const NAMES: &[&str] = &[
     "union", "smoothUnion", "subtract", "smoothSubtract", "intersect", "rotX", "rotY", "rotZ",
     "noise3", "hash", "rgb", "vec3", "hsv", "glow", "mix", "abs", "min", "max", "clamp", "floor", "ceil", "round",
     "fract", "sin", "cos", "tan", "atan2", "sqrt", "pow", "exp", "sign", "step", "smoothstep",
-    "length2", "length3", "mod",
+    "length2", "length3", "mod", "joint",
 ];
 
 pub fn is_api_name(n: &str) -> bool {
@@ -200,6 +202,7 @@ pub fn resolve(name: &str, args: &[Ty]) -> Result<Resolved, String> {
         "length2" => need(Length2, 2),
         "length3" => need(Length3, 3),
         "mod" => need(Mod, 2),
+        "joint" => need(Joint, 1).map_err(|_| "joint(i) takes a joint's number (0 pelvis … 21 toe_r; see meta.body.rig)".into()),
         _ => Err(format!("'{name}' is not an allowed function")),
     }
 }
@@ -207,7 +210,7 @@ pub fn resolve(name: &str, args: &[Ty]) -> Result<Resolved, String> {
 pub fn ret_ty(api: Api) -> Ty {
     use Api::*;
     match api {
-        RotX | RotY | RotZ | Rgb | Vec3 | Hsv | MixV | Glow => Ty::V,
+        RotX | RotY | RotZ | Rgb | Vec3 | Hsv | MixV | Glow | Joint => Ty::V,
         _ => Ty::F,
     }
 }
@@ -233,7 +236,7 @@ pub fn arg_width(api: Api) -> usize {
         SmoothUnion | SmoothSubtract | Clamp | Smoothstep | Length3 | Noise3 | Hash | Rgb | Vec3 | Hsv | Mix => 3,
         RotX | RotY | RotZ | Glow => 4,
         MixV => 7,
-        Abs | Floor | Ceil | Round | Fract | Sin | Cos | Tan | Sqrt | Exp | Sign => 1,
+        Abs | Floor | Ceil | Round | Fract | Sin | Cos | Tan | Sqrt | Exp | Sign | Joint => 1,
     }
 }
 
@@ -290,6 +293,8 @@ pub fn wgsl_name(api: Api) -> &'static str {
         Length2 => "api_length2",
         Length3 => "api_length3",
         Mod => "api_mod",
+        // Each rigged type has its own (its rest pose): see `wgsl::emit`.
+        Joint => "joint",
     }
 }
 
@@ -458,6 +463,11 @@ pub fn eval(api: Api, a: &[f32], out: &mut [f32; 3]) {
         Length2 => len2(g(0), g(1)),
         Length3 => len3(g(0), g(1), g(2)),
         Mod => fmod(g(0), g(1)),
+        Joint => {
+            // The VM answers it from the bound rig (see `vm::with_rig`).
+            *out = [0.0; 3];
+            return;
+        }
     };
     out[0] = r;
 }

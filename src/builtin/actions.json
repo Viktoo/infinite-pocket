@@ -1,0 +1,143 @@
+[
+  {
+    "name": "pet",
+    "duration": 2.4,
+    "frames": [
+      { "t": 0, "pose": {} },
+      { "t": 0.2, "pose": { "lean": 0.3, "head": 0.35, "reach_r": 0.6, "grip": 0.15 }, "pelvis": 0.5, "hand_r": { "to": "other.back", "off": [0, 0.03, 0.07] }, "look": "other.head" },
+      { "t": 0.42, "pose": { "lean": 0.3, "head": 0.35, "reach_r": 0.6, "grip": 0.15 }, "pelvis": 0.5, "hand_r": { "to": "other.back", "off": [0, 0.03, -0.08] }, "look": "other.head" },
+      { "t": 0.64, "pose": { "lean": 0.3, "head": 0.35, "reach_r": 0.6, "grip": 0.15 }, "pelvis": 0.5, "hand_r": { "to": "other.back", "off": [0, 0.03, 0.07] }, "look": "other.head" },
+      { "t": 0.84, "pose": { "lean": 0.3, "head": 0.35, "reach_r": 0.6, "grip": 0.15 }, "pelvis": 0.5, "hand_r": { "to": "other.back", "off": [0, 0.03, -0.06] }, "look": "other.head" },
+      { "t": 1, "pose": {} }
+    ]
+  },
+  {
+    "name": "hug",
+    "duration": 3.5,
+    "contact": true,
+    "distance": 0.42,
+    "intimacy": 0.45,
+    "frames": [
+      { "t": 0, "pose": {} },
+      { "t": 0.22, "pose": { "reach_l": 0.85, "reach_r": 0.85, "raise_l": 0.12, "raise_r": 0.12, "lean": 0.06 }, "hand_l": { "to": "other.back", "off": [0.09, 0.02, 0] }, "hand_r": { "to": "other.back", "off": [-0.09, -0.04, 0] } },
+      { "t": 0.8, "pose": { "reach_l": 0.85, "reach_r": 0.85, "raise_l": 0.12, "raise_r": 0.12, "lean": 0.06 }, "hand_l": { "to": "other.back", "off": [0.09, 0.02, 0] }, "hand_r": { "to": "other.back", "off": [-0.09, -0.04, 0] } },
+      { "t": 1, "pose": {} }
+    ]
+  },
+  {
+    "name": "handshake",
+    "duration": 2.2,
+    "contact": true,
+    "distance": 0.85,
+    "intimacy": -0.2,
+    "frames": [
+      { "t": 0, "pose": {} },
+      { "t": 0.25, "pose": { "reach_r": 0.7, "grip": 0.5 }, "hand_r": { "to": "other.chest", "off": [0, -0.27, 0.32] }, "look": "other.head" },
+      { "t": 0.4, "pose": { "reach_r": 0.7, "grip": 0.5 }, "hand_r": { "to": "other.chest", "off": [0, -0.23, 0.32] }, "look": "other.head" },
+      { "t": 0.55, "pose": { "reach_r": 0.7, "grip": 0.5 }, "hand_r": { "to": "other.chest", "off": [0, -0.31, 0.32] }, "look": "other.head" },
+      { "t": 0.75, "pose": { "reach_r": 0.7, "grip": 0.5 }, "hand_r": { "to": "other.chest", "off": [0, -0.27, 0.32] }, "look": "other.head" },
+      { "t": 1, "pose": {} }
+    ]
+  },
+  {
+    "name": "high_five",
+    "duration": 1.2,
+    "contact": true,
+    "distance": 0.85,
+    "intimacy": 0.1,
+    "frames": [
+      { "t": 0, "pose": {} },
+      { "t": 0.35, "pose": { "raise_r": 0.8, "reach_r": 0.45 }, "hand_r": { "to": "other.chest", "off": [0, 0.38, 0.3] }, "look": "other.head" },
+      { "t": 0.6, "pose": { "raise_r": 0.8, "reach_r": 0.45 }, "hand_r": { "to": "other.chest", "off": [0, 0.36, 0.33] }, "look": "other.head" },
+      { "t": 1, "pose": {} }
+    ]
+  },
+  {
+    "name": "kiss",
+    "duration": 2.2,
+    "contact": true,
+    "distance": 0.5,
+    "intimacy": 0.75,
+    "frames": [
+      { "t": 0, "pose": {} },
+      { "t": 0.3, "pose": { "lean": 0.2, "head": 0.15, "reach_l": 0.4, "reach_r": 0.4 }, "hand_l": { "to": "other.waist", "off": [0.15, 0, 0] }, "hand_r": { "to": "other.waist", "off": [-0.15, 0, 0] }, "look": "other.head" },
+      { "t": 0.75, "pose": { "lean": 0.2, "head": 0.15, "reach_l": 0.4, "reach_r": 0.4 }, "hand_l": { "to": "other.waist", "off": [0.15, 0, 0] }, "hand_r": { "to": "other.waist", "off": [-0.15, 0, 0] }, "look": "other.head" },
+      { "t": 1, "pose": {} }
+    ]
+  },
+  {
+    "name": "cook",
+    "duration": 4,
+    "frames": [
+      { "t": 0, "pose": {} },
+      { "t": 0.15, "pose": { "head": 0.45, "lean": 0.1, "grip": 0.6 }, "hand_l": { "to": "thing.reach", "off": [-0.16, 0.02, 0] }, "hand_r": { "to": "thing.reach", "off": [0.1, 0.06, 0.06] }, "look": "thing.reach" },
+      { "t": 0.35, "pose": { "head": 0.45, "lean": 0.1, "grip": 0.6 }, "hand_l": { "to": "thing.reach", "off": [-0.16, 0.02, 0] }, "hand_r": { "to": "thing.reach", "off": [0.16, 0.06, 0] }, "look": "thing.reach" },
+      { "t": 0.55, "pose": { "head": 0.45, "lean": 0.1, "grip": 0.6 }, "hand_l": { "to": "thing.reach", "off": [-0.16, 0.02, 0] }, "hand_r": { "to": "thing.reach", "off": [0.1, 0.06, -0.06] }, "look": "thing.reach" },
+      { "t": 0.75, "pose": { "head": 0.45, "lean": 0.1, "grip": 0.6 }, "hand_l": { "to": "thing.reach", "off": [-0.16, 0.02, 0] }, "hand_r": { "to": "thing.reach", "off": [0.04, 0.06, 0] }, "look": "thing.reach" },
+      { "t": 0.9, "pose": { "head": 0.45, "lean": 0.1, "grip": 0.6 }, "hand_l": { "to": "thing.reach", "off": [-0.16, 0.02, 0] }, "hand_r": { "to": "thing.reach", "off": [0.1, 0.06, 0.06] }, "look": "thing.reach" },
+      { "t": 1, "pose": {} }
+    ]
+  },
+  {
+    "name": "pray",
+    "duration": 6,
+    "frames": [
+      { "t": 0, "pose": {} },
+      { "t": 0.15, "pose": { "head": 0.55, "reach_l": 0.4, "reach_r": 0.4 }, "hand_l": { "to": "self.chest", "off": [-0.015, -0.05, 0.1] }, "hand_r": { "to": "self.chest", "off": [0.015, -0.05, 0.1] } },
+      { "t": 0.85, "pose": { "head": 0.6, "reach_l": 0.4, "reach_r": 0.4 }, "hand_l": { "to": "self.chest", "off": [-0.015, -0.05, 0.1] }, "hand_r": { "to": "self.chest", "off": [0.015, -0.05, 0.1] } },
+      { "t": 1, "pose": {} }
+    ]
+  },
+  {
+    "name": "work",
+    "duration": 3,
+    "frames": [
+      { "t": 0, "pose": {} },
+      { "t": 0.2, "pose": { "head": 0.4, "lean": 0.12, "grip": 0.7 }, "hand_l": { "to": "thing.reach", "off": [-0.14, 0, 0] }, "hand_r": { "to": "thing.reach", "off": [0.14, 0, 0] }, "look": "thing.reach" },
+      { "t": 0.45, "pose": { "head": 0.4, "lean": 0.12, "grip": 0.7 }, "hand_l": { "to": "thing.reach", "off": [-0.12, 0.04, 0.05] }, "hand_r": { "to": "thing.reach", "off": [0.16, 0.04, 0.05] }, "look": "thing.reach" },
+      { "t": 0.7, "pose": { "head": 0.4, "lean": 0.12, "grip": 0.7 }, "hand_l": { "to": "thing.reach", "off": [-0.14, 0, 0] }, "hand_r": { "to": "thing.reach", "off": [0.14, 0, 0] }, "look": "thing.reach" },
+      { "t": 1, "pose": {} }
+    ]
+  },
+  {
+    "name": "warm_hands",
+    "duration": 4,
+    "frames": [
+      { "t": 0, "pose": {} },
+      { "t": 0.2, "pose": { "reach_l": 0.6, "reach_r": 0.6, "head": 0.2, "grip": 0.1 }, "hand_l": { "to": "ground", "off": [-0.12, 0.85, 0.12] }, "hand_r": { "to": "ground", "off": [0.12, 0.85, 0.12] } },
+      { "t": 0.5, "pose": { "reach_l": 0.6, "reach_r": 0.6, "head": 0.2, "grip": 0.1 }, "hand_l": { "to": "ground", "off": [-0.04, 0.88, 0.12] }, "hand_r": { "to": "ground", "off": [0.04, 0.88, 0.12] } },
+      { "t": 0.8, "pose": { "reach_l": 0.6, "reach_r": 0.6, "head": 0.2, "grip": 0.1 }, "hand_l": { "to": "ground", "off": [-0.12, 0.85, 0.12] }, "hand_r": { "to": "ground", "off": [0.12, 0.85, 0.12] } },
+      { "t": 1, "pose": {} }
+    ]
+  },
+  {
+    "name": "pick_up",
+    "duration": 1.6,
+    "frames": [
+      { "t": 0, "pose": {} },
+      { "t": 0.45, "pose": { "lean": 0.35, "head": 0.4, "grip": 0 }, "pelvis": 0.5, "hand_r": { "to": "ground", "off": [0.12, 0.12, 0] }, "look": "ground" },
+      { "t": 0.6, "pose": { "lean": 0.35, "head": 0.4, "grip": 0.7 }, "pelvis": 0.5, "hand_r": { "to": "ground", "off": [0.12, 0.12, 0] }, "look": "ground" },
+      { "t": 1, "pose": {} }
+    ]
+  },
+  {
+    "name": "skip",
+    "duration": 3,
+    "frames": [
+      { "t": 0, "pose": {} },
+      { "t": 0.15, "pose": { "raise_l": 0.25, "raise_r": 0.25, "head": -0.1 }, "feet": "skip" },
+      { "t": 0.85, "pose": { "raise_l": 0.25, "raise_r": 0.25, "head": -0.1 }, "feet": "skip" },
+      { "t": 1, "pose": {} }
+    ]
+  },
+  {
+    "name": "hop",
+    "duration": 2.5,
+    "frames": [
+      { "t": 0, "pose": {} },
+      { "t": 0.15, "pose": { "raise_l": 0.15, "raise_r": 0.15 }, "feet": "hop" },
+      { "t": 0.85, "pose": { "raise_l": 0.15, "raise_r": 0.15 }, "feet": "hop" },
+      { "t": 1, "pose": {} }
+    ]
+  }
+]

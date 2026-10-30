@@ -23,6 +23,7 @@ mod paths;
 mod together;
 mod underground;
 mod remains;
+mod rig;
 mod spots;
 mod water_life;
 mod ways;

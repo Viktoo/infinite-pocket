@@ -59,13 +59,79 @@ pub enum GestureKind {
 
 /// One key pose of a custom gesture: progress `t` (0..1) and role values by
 /// name (raise_l, raise_r, reach_l, reach_r, lean, head, crouch, spread; the
-/// old names l_raise, r_raise, l_fwd, r_fwd and nod still work).
+/// old names l_raise, r_raise, l_fwd, r_fwd and nod still work), and for a
+/// rigged body, where its parts go (`Aims`).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct KeyPose {
     pub t: f32,
     #[serde(default)]
     pub pose: std::collections::BTreeMap<String, f32>,
+    #[serde(flatten, default)]
+    pub aims: Aims,
 }
+
+/// Where a key pose sends a rigged body's parts: a hand to a point on the
+/// one it is done with or the thing it is at, the hips down, the eyes on
+/// something, the feet walking a gait. The solver gets them there as far
+/// as a body can (see `rig`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Aims {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hand_l: Option<Aim>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hand_r: Option<Aim>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<Aim>,
+    /// The hips' height, a share of standing (1 … 0.5 a deep squat).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pelvis: Option<f32>,
+    /// "planted" (as the roles leave them), or a gait: walk, run, hop, skip, leap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feet: Option<String>,
+}
+
+impl Aims {
+    pub fn is_empty(&self) -> bool {
+        *self == Aims::default()
+    }
+}
+
+/// A point a part goes to (one of `AIM_POINTS`), moved by `off` metres in
+/// that one's own frame (x right, y up, z forward): "other.back" a little
+/// to their right is { to: "other.back", off: [0.1, 0, 0] }.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Aim {
+    pub to: String,
+    #[serde(default, skip_serializing_if = "is_zero3")]
+    pub off: [f32; 3],
+}
+
+fn is_zero3(v: &[f32; 3]) -> bool {
+    *v == [0.0; 3]
+}
+
+impl<'de> Deserialize<'de> for Aim {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Form {
+            Name(String),
+            Full {
+                to: String,
+                #[serde(default)]
+                off: [f32; 3],
+            },
+        }
+        Ok(match Form::deserialize(d)? {
+            Form::Name(to) => Aim { to, off: [0.0; 3] },
+            Form::Full { to, off } => Aim { to, off },
+        })
+    }
+}
+
+/// The points an aim can name: on the one the gesture is done with, on
+/// the thing it is done at (a spot's reach), on oneself, the ground before one.
+pub const AIM_POINTS: [&str; 11] = ["other.back", "other.chest", "other.head", "other.hand", "other.hand_l", "other.shoulder", "other.waist", "thing.reach", "self.chest", "self.head", "ground"];
 
 /// A gesture written as data.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -98,7 +164,40 @@ pub const CHANNELS: [&str; 9] = crate::lang::ir::ROLES;
 static CUSTOM: std::sync::RwLock<Vec<CustomGesture>> = std::sync::RwLock::new(Vec::new());
 
 /// Check and register a custom gesture (replacing one of the same name).
-pub fn register_gesture(mut g: CustomGesture) -> Result<GestureKind, String> {
+pub fn register_gesture(g: CustomGesture) -> Result<GestureKind, String> {
+    let g = checked(g)?;
+    let mut reg = CUSTOM.write().unwrap_or_else(|e| e.into_inner());
+    let i = match reg.iter().position(|x| x.name == g.name) {
+        Some(i) => {
+            reg[i] = g;
+            i
+        }
+        None => {
+            reg.push(g);
+            reg.len() - 1
+        }
+    };
+    Ok(GestureKind::Custom(i as u16))
+}
+
+/// The shared library of actions every world starts from (approved by
+/// hand, see `pocket poses`): the built-in gestures as rigged bodies do
+/// them, and more.
+pub fn library() -> &'static [CustomGesture] {
+    static LIB: std::sync::LazyLock<Vec<CustomGesture>> = std::sync::LazyLock::new(|| {
+        let all: Vec<CustomGesture> = serde_json::from_str(include_str!("../builtin/actions.json")).unwrap_or_else(|e| panic!("actions.json: {e}"));
+        all.into_iter().map(|g| checked(g).unwrap_or_else(|e| panic!("actions.json: {e}"))).collect()
+    });
+    &LIB
+}
+
+/// The library's action by name.
+pub fn library_action(name: &str) -> Option<&'static CustomGesture> {
+    library().iter().find(|g| g.name == name)
+}
+
+/// A gesture made sound: a good name, frames in order and in range.
+fn checked(mut g: CustomGesture) -> Result<CustomGesture, String> {
     g.name = g.name.trim().to_lowercase().replace(['-', ' '], "_");
     let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_lowercase() || c == '_');
     let valid = match g.name.split_once('@') {
@@ -129,23 +228,120 @@ pub fn register_gesture(mut g: CustomGesture) -> Result<GestureKind, String> {
             }
         }
         f.pose = pose;
+        for aim in [&mut f.aims.hand_l, &mut f.aims.hand_r, &mut f.aims.look].into_iter().flatten() {
+            aim.to = aim.to.trim().to_lowercase();
+            if !AIM_POINTS.contains(&aim.to.as_str()) {
+                return Err(format!("'{}' is not a point to aim at (use {})", aim.to, AIM_POINTS.join(", ")));
+            }
+            aim.off = aim.off.map(|v| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 });
+        }
+        if let Some(p) = f.aims.pelvis.as_mut() {
+            *p = if p.is_finite() { p.clamp(0.35, 1.0) } else { 1.0 };
+        }
+        if let Some(feet) = &f.aims.feet {
+            if feet != "planted" && super::rig::Gait::named(feet, 1.0).is_none() {
+                return Err(format!("feet is \"planted\" or a gait (walk, run, hop, skip, leap), not '{feet}'"));
+            }
+        }
     }
     g.frames.sort_by(|a, b| a.t.total_cmp(&b.t));
     g.duration = if g.duration.is_finite() { g.duration.clamp(0.4, 20.0) } else { 2.0 };
     g.distance = if g.distance.is_finite() { g.distance.clamp(0.3, 6.0) } else { 3.0 };
     g.intimacy = if g.intimacy.is_finite() { g.intimacy.clamp(-1.0, 1.0) } else { 0.0 };
-    let mut reg = CUSTOM.write().unwrap_or_else(|e| e.into_inner());
-    let i = match reg.iter().position(|x| x.name == g.name) {
-        Some(i) => {
-            reg[i] = g;
-            i
-        }
-        None => {
-            reg.push(g);
-            reg.len() - 1
-        }
+    Ok(g)
+}
+
+/// The roles of a gesture written as frames at progress `u`.
+fn frames_pose(g: &CustomGesture, u: f32) -> Pose {
+    let mut p = [0.0; 9];
+    let ease = (u * 4.0).min(1.0).min((1.0 - u) * 4.0).max(0.0);
+    let frames = &g.frames;
+    let (a, b, w) = bracket(frames, u);
+    for (ci, name) in CHANNELS.iter().enumerate() {
+        let va = a.pose.get(*name).copied().unwrap_or(0.0);
+        let vb = b.pose.get(*name).copied().unwrap_or(0.0);
+        p[ci] = (va + (vb - va) * w) * ease.max(if frames.len() > 1 { 1.0 } else { 0.0 }).min(1.0);
+    }
+    p
+}
+
+/// The frames either side of `u`, and how far from the first to the second.
+fn bracket(frames: &[KeyPose], u: f32) -> (&KeyPose, &KeyPose, f32) {
+    let (a, b) = match frames.iter().position(|f| f.t >= u) {
+        Some(0) => (&frames[0], &frames[0]),
+        Some(j) => (&frames[j - 1], &frames[j]),
+        None => (frames.last().unwrap_or(&frames[0]), frames.last().unwrap_or(&frames[0])),
     };
-    Ok(GestureKind::Custom(i as u16))
+    let w = if (b.t - a.t).abs() < 1e-4 { 0.0 } else { ((u - a.t) / (b.t - a.t)).clamp(0.0, 1.0) };
+    (a, b, w)
+}
+
+/// Where a gesture's frames aim a rigged body's parts at progress `u`:
+/// each part's aims with how much each counts (they blend between frames,
+/// and into and out of where the roles put the part).
+#[derive(Clone, Debug, Default)]
+pub struct AimsNow {
+    pub hands: [Vec<(Aim, f32)>; 2],
+    pub look: Vec<(Aim, f32)>,
+    /// The hips' height (share of standing) and how much it counts.
+    pub pelvis: Option<(f32, f32)>,
+    pub feet: Option<String>,
+}
+
+fn aims_of(g: &CustomGesture, u: f32) -> Option<AimsNow> {
+    if g.frames.iter().all(|f| f.aims.is_empty()) {
+        return None;
+    }
+    let (a, b, w) = bracket(&g.frames, u);
+    let mut out = AimsNow::default();
+    let both = |x: &Option<Aim>, y: &Option<Aim>| -> Vec<(Aim, f32)> {
+        let mut v = Vec::new();
+        if let Some(x) = x {
+            v.push((x.clone(), 1.0 - w));
+        }
+        if let Some(y) = y {
+            v.push((y.clone(), w));
+        }
+        v.retain(|(_, k)| *k > 1e-4);
+        v
+    };
+    out.hands = [both(&a.aims.hand_l, &b.aims.hand_l), both(&a.aims.hand_r, &b.aims.hand_r)];
+    out.look = both(&a.aims.look, &b.aims.look);
+    let (pa, pb) = (a.aims.pelvis, b.aims.pelvis);
+    if pa.is_some() || pb.is_some() {
+        let k = pa.map(|_| 1.0 - w).unwrap_or(0.0) + pb.map(|_| w).unwrap_or(0.0);
+        let v = (pa.unwrap_or(1.0) * (1.0 - w) * pa.is_some() as u8 as f32 + pb.unwrap_or(1.0) * w * pb.is_some() as u8 as f32) / k.max(1e-4);
+        out.pelvis = Some((v, k));
+    }
+    out.feet = if w < 0.5 { a.aims.feet.clone() } else { b.aims.feet.clone() };
+    Some(out)
+}
+
+/// What to do for a written action that can't be done: the nearest one
+/// known, under its name. One the name says it is (a "gentle hug" is a
+/// hug), else the one moving the same parts the most alike.
+pub fn nearest_action(g: &CustomGesture) -> CustomGesture {
+    let words: Vec<&str> = g.name.split('_').collect();
+    let named = library().iter().find(|a| words.contains(&a.name.as_str()) || g.name.contains(&a.name));
+    let like = |a: &CustomGesture| -> f32 {
+        let usage = |x: &CustomGesture| -> [f32; 9] { std::array::from_fn(|i| x.frames.iter().map(|f| f.pose.get(CHANNELS[i]).copied().unwrap_or(0.0).abs()).fold(0.0, f32::max)) };
+        let (u, v) = (usage(g), usage(a));
+        let aimed = |x: &CustomGesture| x.frames.iter().any(|f| !f.aims.is_empty());
+        (0..9).map(|i| (u[i] - v[i]).abs()).sum::<f32>() + if aimed(g) != aimed(a) { 1.0 } else { 0.0 } + if g.contact != a.contact { 2.0 } else { 0.0 }
+    };
+    let best = named.or_else(|| library().iter().min_by(|a, b| like(a).total_cmp(&like(b)))).cloned();
+    match best {
+        Some(b) => CustomGesture { name: g.name.clone(), ..b },
+        None => g.clone(),
+    }
+}
+
+/// A gesture's frames, if it is written as frames (custom or the library's).
+pub fn custom_gesture(k: GestureKind) -> Option<CustomGesture> {
+    match k {
+        GestureKind::Custom(i) => custom(i),
+        k => library_action(&k.name()).cloned(),
+    }
 }
 
 fn custom(i: u16) -> Option<CustomGesture> {
@@ -158,8 +354,32 @@ impl GestureKind {
         if let Some(k) = Self::builtin(&s) {
             return Some(k);
         }
-        let reg = CUSTOM.read().unwrap_or_else(|e| e.into_inner());
-        reg.iter().position(|g| g.name == s).map(|i| GestureKind::Custom(i as u16))
+        let found = CUSTOM.read().unwrap_or_else(|e| e.into_inner()).iter().position(|g| g.name == s).map(|i| GestureKind::Custom(i as u16));
+        // The library's actions are known to every world.
+        found.or_else(|| library_action(&s).and_then(|g| register_gesture(g.clone()).ok()))
+    }
+
+    /// Its frames as a rigged body does it: its own, or the library's
+    /// version of a built-in one.
+    fn rigged(self) -> Option<CustomGesture> {
+        match self {
+            GestureKind::Custom(i) => custom(i),
+            k => library_action(&k.name()).cloned(),
+        }
+    }
+
+    /// The pose at progress u as a rigged body plays it (the library's
+    /// frames for a built-in gesture it has; else as any body does).
+    pub fn rig_pose(self, u: f32, t: f32) -> Pose {
+        match self {
+            GestureKind::Custom(_) => self.pose(u, t),
+            k => library_action(&k.name()).map(|g| frames_pose(g, u)).unwrap_or_else(|| k.pose(u, t)),
+        }
+    }
+
+    /// Where its frames aim a rigged body's parts at progress u, if anywhere.
+    pub fn aims(self, u: f32) -> Option<AimsNow> {
+        aims_of(&self.rigged()?, u)
     }
 
     fn builtin(s: &str) -> Option<GestureKind> {
@@ -302,20 +522,8 @@ impl GestureKind {
         let ease = (u * 4.0).min(1.0).min((1.0 - u) * 4.0).max(0.0);
         match self {
             GestureKind::Custom(i) => {
-                let Some(g) = custom(i) else { return p };
                 // Interpolate between the key poses around u.
-                let frames = &g.frames;
-                let (a, b) = match frames.iter().position(|f| f.t >= u) {
-                    Some(0) => (&frames[0], &frames[0]),
-                    Some(j) => (&frames[j - 1], &frames[j]),
-                    None => (frames.last().unwrap_or(&frames[0]), frames.last().unwrap_or(&frames[0])),
-                };
-                let w = if (b.t - a.t).abs() < 1e-4 { 0.0 } else { ((u - a.t) / (b.t - a.t)).clamp(0.0, 1.0) };
-                for (ci, name) in CHANNELS.iter().enumerate() {
-                    let va = a.pose.get(*name).copied().unwrap_or(0.0);
-                    let vb = b.pose.get(*name).copied().unwrap_or(0.0);
-                    p[ci] = (va + (vb - va) * w) * ease.max(if frames.len() > 1 { 1.0 } else { 0.0 }).min(1.0);
-                }
+                return custom(i).map(|g| frames_pose(&g, u)).unwrap_or(p);
             }
             GestureKind::Wave => {
                 p[GRIP] = 0.05;
@@ -560,6 +768,8 @@ pub struct Actor {
     pub spot: Option<Box<super::spots::SpotUse>>,
     /// How its posture there tips the whole body (lying down), after its yaw.
     pub lay: glam::Quat,
+    /// A rigged body's joints this step (see `rig`).
+    pub rig: Option<Box<super::rig::RigPose>>,
 }
 
 /// Bit mask of the roles a body lists.
@@ -578,7 +788,7 @@ pub const HUMAN_ROLES: u16 = 0b1_0111_1111;
 
 impl Actor {
     pub fn new(pos: Vec3, yaw: f32) -> Actor {
-        Actor { pos, yaw, held: None, pose: [0.0; 9], gesture: None, task: None, phase: 0.0, moved: 0.0, asleep: false, catching: 0.0, stuck: 0.0, dims: Dims::default(), roles: HUMAN_ROLES, species: String::new(), alt: 0.0, riding: None, aboard: None, seat_no: 0, carried_by: None, carried_until: 0.0, vy: 0.0, grounded: true, crouch: 0.0, crouching: false, running: false, swimming: false, swim: 0.0, dive_to: None, motion: None, support: None, jolt: None, perch: None, conjuring: false, hands: None, ladder: None, spot: None, lay: glam::Quat::IDENTITY }
+        Actor { pos, yaw, held: None, pose: [0.0; 9], gesture: None, task: None, phase: 0.0, moved: 0.0, asleep: false, catching: 0.0, stuck: 0.0, dims: Dims::default(), roles: HUMAN_ROLES, species: String::new(), alt: 0.0, riding: None, aboard: None, seat_no: 0, carried_by: None, carried_until: 0.0, vy: 0.0, grounded: true, crouch: 0.0, crouching: false, running: false, swimming: false, swim: 0.0, dive_to: None, motion: None, support: None, jolt: None, perch: None, conjuring: false, hands: None, ladder: None, spot: None, lay: glam::Quat::IDENTITY, rig: None }
     }
 
     /// Sitting on something that carries it (a mount, a cart), or settled
@@ -824,7 +1034,8 @@ impl Actor {
         }
         if let Some(g) = &self.gesture {
             let u = ((t - g.t0) as f32 / g.dur).clamp(0.0, 1.0);
-            let gp = g.kind.for_body(&self.species).pose(u, t as f32);
+            let k = g.kind.for_body(&self.species);
+            let gp = if self.rig.is_some() { k.rig_pose(u, t as f32) } else { k.pose(u, t as f32) };
             for i in 0..9 {
                 if gp[i].abs() > goal[i].abs() || g.kind.contact() {
                     goal[i] = gp[i];

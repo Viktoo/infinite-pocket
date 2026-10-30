@@ -45,6 +45,21 @@ pub struct Program {
     nregs: usize,
     /// Behaviour programs: number of property registers per side (self, other).
     nprops: u16,
+    /// A rigged body's joints at rest, for `joint(i)` when no pose is bound.
+    pub rest: Option<std::sync::Arc<[[f32; 3]; 22]>>,
+}
+
+thread_local! {
+    static RIG: std::cell::Cell<Option<[[f32; 3]; 22]>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run `f` with a rigged body's posed joints bound for `joint(i)` (the
+/// CPU's twin of the frame's rig blocks). Unbound, `joint` gives the rest pose.
+pub fn with_rig<R>(joints: Option<&[[f32; 3]; 22]>, f: impl FnOnce() -> R) -> R {
+    let before = RIG.with(|r| r.replace(joints.copied()));
+    let out = f();
+    RIG.with(|r| r.set(before));
+    out
 }
 
 /// Inputs and outputs of one behaviour call.
@@ -302,7 +317,7 @@ fn build(f: &Func, first_local: u16, nprops: u16, tail: Op) -> Result<Program, S
     if c.overflow {
         return Err("function is too complex (register limit)".into());
     }
-    let p = Program { ops: c.ops, nregs: c.hwm as usize + 1, nprops };
+    let p = Program { ops: c.ops, nregs: c.hwm as usize + 1, nprops, rest: None };
     p.verify()?;
     Ok(p)
 }
@@ -428,6 +443,13 @@ impl Program {
                 }
                 Op::Select { dst, c, a, b } => {
                     regs[dst as usize] = if regs[c as usize] != 0.0 { regs[a as usize] } else { regs[b as usize] };
+                }
+                Op::Call { api: Api::Joint, dst, args } => {
+                    used += 2;
+                    let i = regs[args as usize];
+                    let j = if i.is_finite() { i.round().clamp(0.0, 21.0) as usize } else { 0 };
+                    let p = RIG.with(|r| r.get()).map(|x| x[j]).or_else(|| self.rest.as_ref().map(|x| x[j])).unwrap_or(super::ir::REST_JOINTS[j]);
+                    regs[dst as usize..dst as usize + 3].copy_from_slice(&p);
                 }
                 Op::Call { api, dst, args } => {
                     used += 3;

@@ -376,7 +376,8 @@ async fn run(ctx: Ctx, cmd: Cmd) {
         Cmd::BuildGesture { id, name, body } => {
             let (base, task) = match name.split_once('@') {
                 Some((g, sp)) => (g.to_string(), format!("The gesture: \"{g}\", as a {sp} does it.\nThe body: {body}")),
-                None => (name.clone(), format!("The gesture: \"{name}\"")),
+                None if body.is_empty() => (name.clone(), format!("The gesture: \"{name}\"")),
+                None => (name.clone(), format!("The gesture: \"{name}\"\n{body}")),
             };
             let _ = base;
             let mut req = Req::new(Role::Decider, prompts::GESTURE_TASK, task);

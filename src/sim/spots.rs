@@ -638,6 +638,17 @@ impl Sim {
             if going && s.stage == Stage::In {
                 let _ = self.leave_spot(who);
             }
+            // At work there: the action of its use, over and over (stirring
+            // at a stove, praying at an altar), when there is one.
+            if s.stage == Stage::In && w >= 1.0 && s.ground.is_none() {
+                let idle = self.actor(who).is_some_and(|a| a.gesture.is_none() && !a.asleep);
+                if let Some(k) = idle.then(|| super::actor::GestureKind::parse(&s.uses)).flatten().filter(|k| !matches!(k, super::actor::GestureKind::Sit)) {
+                    let t0 = self.t;
+                    if let Some(a) = self.actor_mut(who) {
+                        a.gesture = Some(super::actor::GestureRun { kind: k, with: None, t0, dur: k.duration() });
+                    }
+                }
+            }
         }
     }
 
