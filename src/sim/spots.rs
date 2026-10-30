@@ -825,6 +825,103 @@ impl Sim {
         Some(beds.swap_remove(0))
     }
 
+    /// A bed for everyone in their own home: where a home holds no free bed
+    /// for one who lives in it, a plain bed goes on a clear stretch of its
+    /// ground floor, along a wall and away from its doors and stairs (once:
+    /// it stays). People only (sapient, with hands), not animals.
+    pub fn furnish_beds(&mut self) {
+        if self.mirror.on {
+            return;
+        }
+        let Some(bed) = self.snap.scene.types.values().find(|t| t.name() == "bed" && t.ct.meta.tags.iter().any(|g| g == "builtin")).map(|t| t.id) else { return };
+        let todo: Vec<i64> = self.cast.npcs.iter().filter(|n| !n.bed_checked && !n.dead && n.a.dims.human_arms && n.species.mind == crate::world::species::Mind::Sapient).map(|n| n.def.id).collect();
+        for cid in todo {
+            if let Some(n) = self.cast.get_mut(cid) {
+                n.bed_checked = true;
+            }
+            if self.bed_for(cid).is_some() {
+                continue;
+            }
+            let Some(home) = self.cast.get(cid).map(|n| n.def.home) else { continue };
+            let flat = |a: Vec3, b: Vec3| Vec3::new(a.x - b.x, 0.0, a.z - b.z).length();
+            // A dwelling: called or tagged one, or already with a bed.
+            let dwelling = |r: &super::rooms::Room| {
+                self.snap.type_of(r.g.info[0]).is_some_and(|t| {
+                    let words = format!("{} {}", t.name(), t.ct.meta.tags.join(" ")).to_lowercase();
+                    !r.beds.is_empty() || ["house", "home", "cottage", "hut", "cabin", "cell", "dwelling", "lodge", "hall", "inn", "tent", "yurt", "hovel", "farmhouse", "manor", "longhouse"].iter().any(|w| words.contains(w))
+                })
+            };
+            let room = self.room_at(home + Vec3::Y * 0.5).filter(|r| self.rooms.get(*r).is_some_and(dwelling)).or_else(|| {
+                self.rooms.iter().enumerate().filter(|(_, r)| dwelling(r) && flat(r.g.pos(), home) < r.half.x.max(r.half.z) * r.g.pos_scale[3] + 6.0).min_by(|a, b| flat(a.1.g.pos(), home).total_cmp(&flat(b.1.g.pos(), home))).map(|(i, _)| i)
+            });
+            let Some((p, yaw)) = room.and_then(|r| self.bed_room(r)) else { continue };
+            let made_by = self.cast.get(cid).map(|n| n.name().to_string());
+            let origin = super::things::Origin { made_by, ..Default::default() };
+            if let Some(id) = self.spawn_thing(bed, p, yaw, 1.0, origin, true) {
+                if let Some(t) = self.things.get_mut(id) {
+                    t.asleep = true;
+                    t.dirty = true;
+                }
+            }
+        }
+    }
+
+    /// Where a bed (2.1 × 1 m) fits on room `r`'s ground floor: clear of
+    /// walls and things, the floor level under all of it, not before a
+    /// door or a stair; the one most snug against a wall.
+    fn bed_room(&mut self, r: usize) -> Option<(Vec3, f32)> {
+        let room = self.rooms.get(r)?;
+        let g = room.g;
+        let (c, s, sc) = (g.rot[0], g.rot[1], g.pos_scale[3]);
+        let to_world = |l: Vec3| g.pos() + Vec3::new(c * l.x + s * l.z, l.y, -s * l.x + c * l.z) * sc;
+        let floor = room.doors.iter().map(|d| d.1.y).fold(f32::MAX, f32::min);
+        let floor = if floor < f32::MAX { floor } else { to_world(Vec3::Y * room.bottom).y };
+        let keep_clear: Vec<Vec3> = room.doors.iter().map(|d| d.1).chain(room.stairs.iter().flat_map(|s| [s.0, s.1])).collect();
+        let (hx, hz) = (room.half.x * 0.92, room.half.z * 0.92);
+        let solids = self.solids_near(g.pos(), room.half.x.max(room.half.z) * sc + 3.0);
+        let terrain = self.snap.terrain.clone();
+        let clear = |p: Vec3| solids.iter().map(|s| s.sdf(p)).fold(f32::MAX, f32::min);
+        let level = |p: Vec3| (crate::world::collide::support_under(&terrain, &solids, Vec3::new(p.x, floor + 0.4, p.z), 0.1, floor + 0.4) - floor).abs() < 0.12;
+        let room_yaw = s.atan2(c);
+        let mut best: Option<(f32, Vec3, f32)> = None;
+        let step = 0.3 / sc;
+        for turn in [0.0f32, 1.0] {
+            let yaw = room_yaw + turn * std::f32::consts::FRAC_PI_2;
+            let u = Vec3::new(yaw.sin(), 0.0, yaw.cos());
+            let v = Vec3::new(u.z, 0.0, -u.x);
+            let mut lx = -hx;
+            while lx <= hx {
+                let mut lz = -hz;
+                while lz <= hz {
+                    let mid = to_world(Vec3::new(lx, 0.0, lz)).with_y(floor);
+                    lz += step;
+                    if keep_clear.iter().any(|k| (*k - mid).with_y(0.0).length() < 1.7) {
+                        continue;
+                    }
+                    let fits = [-1.05f32, -0.5, 0.0, 0.5, 1.05].iter().all(|a| {
+                        [-0.5f32, 0.0, 0.5].iter().all(|b| {
+                            let q = mid + u * *a + v * *b;
+                            level(q) && clear(q + Vec3::Y * 0.25) > 0.05 && clear(q + Vec3::Y * 0.65) > 0.05
+                        })
+                    });
+                    // Under its roof.
+                    if !fits || !(4..24).any(|i| clear(mid + Vec3::Y * (0.25 * i as f32)) < 0.05) {
+                        continue;
+                    }
+                    // Snug: its head and one side to a wall.
+                    let head = clear(mid - u * 1.1 + Vec3::Y * 0.5);
+                    let side = clear(mid + v * 0.55 + Vec3::Y * 0.5).min(clear(mid - v * 0.55 + Vec3::Y * 0.5));
+                    let score = head + side;
+                    if best.is_none_or(|b| score < b.0) {
+                        best = Some((score, mid, yaw));
+                    }
+                }
+                lx += step;
+            }
+        }
+        best.map(|(_, p, yaw)| (p + Vec3::Y * 0.33, yaw))
+    }
+
     /// Keep a place for `who` while they make their way to it (a bed for
     /// the night), so nobody else heads for it.
     pub fn claim_spot(&mut self, who: ActorId, site: &Site, place: u8, secs: f64) {
