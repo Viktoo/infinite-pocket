@@ -895,7 +895,14 @@ impl Sim {
                 while lz <= hz {
                     let mid = to_world(Vec3::new(lx, 0.0, lz)).with_y(floor);
                     lz += step;
-                    if keep_clear.iter().any(|k| (*k - mid).with_y(0.0).length() < 1.7) {
+                    // The whole bed a metre clear of doors and stairs.
+                    let near_way = |k: &Vec3| {
+                        let d = (*k - mid).with_y(0.0);
+                        let along = d.dot(u).clamp(-1.05, 1.05);
+                        let across = d.dot(v).clamp(-0.5, 0.5);
+                        (d - u * along - v * across).length() < 1.0
+                    };
+                    if keep_clear.iter().any(near_way) {
                         continue;
                     }
                     let fits = [-1.05f32, -0.5, 0.0, 0.5, 1.05].iter().all(|a| {
@@ -904,8 +911,9 @@ impl Sim {
                             level(q) && clear(q + Vec3::Y * 0.25) > 0.05 && clear(q + Vec3::Y * 0.65) > 0.05
                         })
                     });
-                    // Under its roof.
-                    if !fits || !(4..24).any(|i| clear(mid + Vec3::Y * (0.25 * i as f32)) < 0.05) {
+                    // All of it under the roof.
+                    let roofed = |q: Vec3| (4..24).any(|i| clear(q + Vec3::Y * (0.25 * i as f32)) < 0.05);
+                    if !fits || ![-1.0f32, 1.0].iter().all(|a| [-0.45f32, 0.45].iter().all(|b| roofed(mid + u * *a + v * *b))) {
                         continue;
                     }
                     // Snug: its head and one side to a wall.
