@@ -502,6 +502,13 @@ pub fn fit(n: &mut Npc, snap: &WorldSnapshot, seed: u64) {
         n.traits = n.traits.with_temper(&species, n.temper);
     }
     n.body_ty = body.map(|b| b.id).unwrap_or(0);
+    // Asleep lying down: held the way this body sleeps (saves made before
+    // there was a way kept the plain lie).
+    if let Some(s) = n.a.spot.as_mut().filter(|s| s.sleep && s.posture.starts_with("lie")) {
+        s.def = bmeta.posture("sleep");
+        n.a.lay = super::spots::tilt_of(&s.def);
+        n.a.pose[..8].copy_from_slice(&s.def.roles);
+    }
     n.species = species;
 }
 

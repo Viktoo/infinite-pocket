@@ -838,8 +838,9 @@ impl Sim {
             Action::Resume { on } => self.resume_step(who, on),
             Action::Sleep => {
                 // In their bed when it is by them; else down where they are.
+                // (One upstairs right over them, they go up to.)
                 let bed = match who {
-                    ActorId::Npc(c) => self.bed_for(c).filter(|(s, i)| (s.stand(*i, me.pos, me.dims.radius) - me.pos).length() <= super::spots::STEP_IN),
+                    ActorId::Npc(c) => self.bed_for(c).filter(|(s, i)| self.up_to(who, s, *i)),
                     _ => None,
                 };
                 let abed = bed.and_then(|(s, i)| self.take_spot(who, &s, i, 0.0).ok()).is_some();

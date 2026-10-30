@@ -480,14 +480,37 @@ impl Sim {
         Ok(Outcome::ok(format!("{msg}{hint}")))
     }
 
-    /// Go to sleep at the spot it is taking (asleep once it lies there).
+    /// Go to sleep at the spot it is taking (asleep once it lies there),
+    /// lying there as the body sleeps (curled on its side, not laid out).
     pub fn sleep_at_spot(&mut self, who: ActorId) {
+        let asleep = self.body_meta(who).posture("sleep");
         if let Some(a) = self.actor_mut(who) {
             if let Some(s) = a.spot.as_mut() {
                 s.sleep = true;
+                if s.posture.starts_with("lie") {
+                    s.def = asleep;
+                }
                 a.asleep = s.stage == Stage::In;
             }
         }
+    }
+
+    /// Up (or down) to a bed right over or under where it stands, on
+    /// another floor of the house it walked into but whose stairs it
+    /// didn't find: it takes the stairs. Whether it is there now.
+    pub(super) fn up_to(&mut self, who: ActorId, site: &Site, place: u8) -> bool {
+        let Some(me) = self.actor(who).cloned() else { return false };
+        let stand = self.stand_point(who, site, place, me.pos, me.dims.radius);
+        let flat = Vec3::new(stand.x - me.pos.x, 0.0, stand.z - me.pos.z).length();
+        let rise = (stand.y - me.pos.y).abs();
+        if flat > STEP_IN || rise <= 1.2 || rise > 8.0 {
+            return rise <= 1.2 && flat <= STEP_IN;
+        }
+        if let Some(a) = self.actor_mut(who) {
+            a.pos = stand;
+            a.vy = 0.0;
+        }
+        true
     }
 
     /// Lie down where it stands, on the bare ground, the way it faces.
@@ -496,7 +519,7 @@ impl Sim {
         if a.spot.is_some() || a.carried() {
             return;
         }
-        let def = self.body_meta(who).posture("lie");
+        let def = self.body_meta(who).posture("sleep");
         let use_ = SpotUse {
             at: SpotRef { on: SpotOn::Ground, anchor: 0, place: 0 },
             posture: "lie".into(),

@@ -616,6 +616,11 @@ impl Body {
         match (self.gait.as_str(), name) {
             ("biped", "lie") => PostureDef { roles: r(&[(raise, 0.06), (raise + 1, 0.06)]), tilt: [90.0, 0.0, 0.0], lift: 0.07 * h },
             ("biped", "lie_side") => PostureDef { roles: r(&[(crouch, 0.35), (reach, 0.35), (reach + 1, 0.25), (head, 0.2)]), tilt: [90.0, 90.0, 0.0], lift: 0.11 * h },
+            // Asleep: on its side, knees drawn up, back rounded, head
+            // tucked, hands before its chest.
+            ("biped", "sleep") => PostureDef { roles: r(&[(crouch, 0.6), (lean, 0.25), (head, 0.35), (reach, 0.45), (reach + 1, 0.6)]), tilt: [90.0, 90.0, 0.0], lift: 0.11 * h },
+            // Other bodies sleep as they lie.
+            (_, "sleep") => self.posture("lie"),
             ("biped", "sit" | "perch") => PostureDef { roles: r(&[(crouch, 0.55), (reach, 0.3), (reach + 1, 0.3)]), tilt: [0.0; 3], lift: -0.383 * h },
             ("biped", "kneel") => PostureDef { roles: r(&[(crouch, 0.75), (lean, 0.08)]), tilt: [0.0; 3], lift: 0.0 },
             ("biped", "lean") => PostureDef { roles: r(&[(head, -0.1)]), tilt: [-7.0, 0.0, 0.0], lift: 0.0 },

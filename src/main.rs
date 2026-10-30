@@ -69,7 +69,7 @@ const USAGE: &str = "Infinite Pocket — living worlds, written as code
   runs unseen for a while, presses the keys a second before the end, and saves the window as a PNG.
 
   pocket poses [FILE] [--action NAME] [--look name=v,…] [--compare] [--out FILE.png] [--size 180x240]   (a review sheet: every action at six frames from two angles; failed checks framed red)
-  pocket people [FILE] [--ids 1,2] [--look name=v,…;…] [--pose crouch=0.5,…] [--views front,side,back,face] [--out FILE.png] [--size 220x400]   (a lineup of people: bodies and clothes)
+  pocket people [FILE] [--ids 1,2] [--look name=v,…;…] [--pose crouch=0.5,…] [--posture lie] [--views front,side,back,face] [--out FILE.png] [--size 220x400]   (a lineup of people: bodies and clothes)
   pocket snapshot FILE --at x,z,yawDeg [--size 120x40] [--ascii|--blocks] [--mono] [--time HOUR] [--weather NAME] [--pitch DEG] [--hands POSE]
                        [--lift M] [--phase ID=RAD,…] [--face [ID] [--dist M] [--turn DEG] [--look name=v,…] [--talk 0-1] [--blink 0-1] [--clock S] [--open]]  (a portrait of a character)
   pocket record FILE --at x,z,yawDeg --out DIR [--lift M] [--pitch DEG] [--to x,z,yawDeg [--to-lift M] [--to-pitch DEG]]
@@ -967,6 +967,8 @@ fn people(args: &[String]) -> Result<()> {
         None => Vec::new(),
     };
     let pose = flag(args, "--pose").map(|s| parse_set(&s)).transpose()?.unwrap_or_default();
+    // Held as the body holds a posture (lie, lie_side, sit, kneel), on the ground.
+    let posture = flag(args, "--posture");
     let views: Vec<String> = flag(args, "--views").unwrap_or_else(|| "front,side,back,face".into()).split(',').map(String::from).collect();
     let path = match file.clone() {
         Some(p) => p,
@@ -1046,16 +1048,26 @@ fn people(args: &[String]) -> Result<()> {
                 n.sliders[i] = *v;
             }
             let mut roles = [0.0f32; 9];
+            if let Some(name) = &posture {
+                roles[..8].copy_from_slice(&b.posture(name).roles);
+            }
             for (name, v) in &pose {
                 roles[role(name).with_context(|| format!("no role {name}"))?] = *v;
             }
             n.a.pos = ground;
             n.a.yaw = 0.0;
             n.a.gesture = None;
+            if let Some(name) = &posture {
+                let def = b.posture(name);
+                let (feet, lay) = sim::spots::posed(ground, 0.0, &def, n.a.dims.height, n.a.dims.ratio);
+                n.a.pos = feet;
+                n.a.lay = lay;
+            }
             n.a.pose = roles;
             n.a.rig = (!b.rig.is_empty()).then(|| {
                 let bones = sim::rig::Bones::of_body(&b);
-                Box::new(sim::rig::RigPose { joints: sim::rig::solve(&bones, &sim::rig::Targets { roles, ..Default::default() }), phase: 0.0, walk: 0.0 })
+                let stance = sim::rig::lying_legs(&bones, &roles, n.a.lay, sim::rig::Stance::Stand);
+                Box::new(sim::rig::RigPose { joints: sim::rig::solve(&bones, &sim::rig::Targets { roles, stance, ..Default::default() }), phase: 0.0, walk: 0.0 })
             });
             b.slider("height").map(|i| n.sliders[i]).unwrap_or(b.height).max(0.3)
         };
@@ -1093,6 +1105,7 @@ fn people(args: &[String]) -> Result<()> {
         }
         if let Some(n) = live.cast.get_mut(*id) {
             n.a.pos = away;
+            n.a.lay = glam::Quat::IDENTITY;
         }
         let name = live.cast.get(*id).map(|n| n.def.persona.name.clone()).unwrap_or_default();
         println!("column {}: {id} {name}", ci + 1);

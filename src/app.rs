@@ -1954,7 +1954,8 @@ impl App {
         let aspect = pw as f32 / ph as f32 * pa;
         let mut labels = Vec::new();
         for n in self.sim.cast.npcs.iter().filter(|n| n.here()) {
-            let head = n.a.pos + Vec3::Y * (n.a.dims.height + 0.35);
+            // Over their head wherever it is (lying, sitting, standing).
+            let head = self.sim.body_point(&n.a, "head") + Vec3::Y * (0.35 + 0.1 * n.a.dims.height);
             let v = head - cam.pos;
             let d = v.length();
             if d > 10.0 {

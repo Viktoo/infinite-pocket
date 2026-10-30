@@ -250,6 +250,17 @@ fn role_hand(b: &Bones, side: f32, raise: f32, reach: f32) -> Vec3 {
     Vec3::new(side * (0.04 * b.k + len * a.sin()), -len * a.cos() * f.cos(), len * a.cos() * f.sin())
 }
 
+/// Lying down (tilted past ~50°), there is no ground under the feet to
+/// squat on: a crouch draws the knees up instead, the legs held as a
+/// sitter's (a sleeper curled on its side).
+pub fn lying_legs(b: &Bones, roles: &[f32; 9], lay: Quat, stance: Stance) -> Stance {
+    let c = roles[CROUCH_ROLE].clamp(0.0, 1.0);
+    if lay.w.abs() > 0.9 || c < 0.05 || stance != Stance::Stand {
+        return stance;
+    }
+    Stance::Sit { seat: b.rest[J_PELVIS].y * (1.0 - 0.45 * c) }
+}
+
 /// Solve the joints.
 pub fn solve(b: &Bones, t: &Targets) -> Joints {
     let r = &t.roles;
@@ -899,6 +910,7 @@ impl super::Sim {
             }
             t.gait = None;
         }
+        t.stance = lying_legs(b, &t.roles, a.lay, t.stance);
         // Something big held, or an animal carried: both hands on it, as
         // far apart as it is wide.
         let load = match self.carried_of(who) {
