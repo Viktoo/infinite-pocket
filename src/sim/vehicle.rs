@@ -118,6 +118,12 @@ impl Sim {
         if drive.is_none() && !seated {
             return fail(format!("{name} can't ride or sit on the {}", r.name));
         }
+        // What doesn't go anywhere is sat on at its spots.
+        if drive.is_none() {
+            if let Some(out) = self.use_spot(who, &r.target, None, 0.0) {
+                return out;
+            }
+        }
         let me = self.actor(who).cloned().ok_or(ActErr::Fail("no such actor".into()))?;
         if me.seated() {
             return fail(format!("{name} is already sitting"));

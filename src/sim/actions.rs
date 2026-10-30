@@ -726,6 +726,7 @@ impl Sim {
                 self.pet(who, o)
             }
             Action::Dismount if me.aboard.is_some() => self.leave_vehicle(who),
+            Action::Dismount if me.spot.is_some() => self.leave_spot(who),
             Action::Dismount => self.dismount(who),
             Action::Wear { target, on } => {
                 let wearer = match &on {
@@ -836,10 +837,20 @@ impl Sim {
             }
             Action::Resume { on } => self.resume_step(who, on),
             Action::Sleep => {
+                // In their bed when it is by them; else down where they are.
+                let bed = match who {
+                    ActorId::Npc(c) => self.bed_for(c).filter(|(s, i)| (s.stand(*i, me.pos, me.dims.radius) - me.pos).length() <= super::spots::STEP_IN),
+                    _ => None,
+                };
+                let abed = bed.and_then(|(s, i)| self.take_spot(who, &s, i, 0.0).ok()).is_some();
+                if !abed && me.spot.is_none() {
+                    self.lie_here(who);
+                }
                 if let Some(a) = self.actor_mut(who) {
                     a.asleep = true;
                     a.task = None;
                 }
+                self.sleep_at_spot(who);
                 self.event("slept", Some(who), None, format!("{name} lay down to sleep"), Some(me.pos), json!({}));
                 Ok(Outcome::ok(format!("{name} goes to sleep")))
             }
@@ -870,7 +881,10 @@ impl Sim {
             Action::GoHome => {
                 // At night, to bed, when their house has one.
                 let bed = match who {
-                    ActorId::Npc(c) if self.night() => self.bed_for(c),
+                    ActorId::Npc(c) if self.night() => self.bed_for(c).map(|(s, i)| {
+                        self.claim_spot(who, &s, i, 300.0);
+                        s.stand(i, me.pos, me.dims.radius)
+                    }),
                     _ => None,
                 };
                 let home = match who {
@@ -1113,6 +1127,21 @@ impl Sim {
             (Some(x), None) | (None, Some(x)) if self.target_hinged(&x.target) && !(chops && rt.is_none()) => {
                 let t = x.target.clone();
                 return self.open(who, &t, None);
+            }
+            // A bed, a bench, a stove: using it is lying, sitting, standing
+            // at it (the spot nearest where it was used); worked with its own
+            // use, the body stands at its spot as it is worked.
+            (Some(x), None) | (None, Some(x)) if !tool_meta && rt.is_some() && self.target_drive(&x.target).is_none() && self.has_spots(&x.target) => {
+                let own = self.target_shape(&x.target).is_some_and(|(_, ty, _)| ty.ct.behavior(crate::lang::ir::Behavior::Use).is_some());
+                let x = x.clone();
+                if !own {
+                    if let Some(r) = self.use_spot(who, &x.target, at, 0.0) {
+                        return r;
+                    }
+                } else if !me.at_spot() {
+                    let until = self.t + 6.0;
+                    let _ = self.use_spot(who, &x.target, at, until);
+                }
             }
             // A cart, a car, a boat: using it is getting in; a bench, sitting on it.
             (Some(x), None) | (None, Some(x)) if !tool_meta && (self.target_drive(&x.target).is_some() || (self.target_seats(&x.target) && self.target_shape(&x.target).is_some_and(|(_, ty, _)| ty.ct.behavior(crate::lang::ir::Behavior::Use).is_none()))) => {

@@ -556,6 +556,10 @@ pub struct Actor {
     pub hands: Option<[Vec3; 2]>,
     /// Holding on to a ladder (its index in `Sim::climbs`, see `climb`).
     pub ladder: Option<u32>,
+    /// At a spot (a bed, a bench, a stove), or on the way to one (see `spots`).
+    pub spot: Option<Box<super::spots::SpotUse>>,
+    /// How its posture there tips the whole body (lying down), after its yaw.
+    pub lay: glam::Quat,
 }
 
 /// Bit mask of the roles a body lists.
@@ -574,12 +578,18 @@ pub const HUMAN_ROLES: u16 = 0b1_0111_1111;
 
 impl Actor {
     pub fn new(pos: Vec3, yaw: f32) -> Actor {
-        Actor { pos, yaw, held: None, pose: [0.0; 9], gesture: None, task: None, phase: 0.0, moved: 0.0, asleep: false, catching: 0.0, stuck: 0.0, dims: Dims::default(), roles: HUMAN_ROLES, species: String::new(), alt: 0.0, riding: None, aboard: None, seat_no: 0, carried_by: None, carried_until: 0.0, vy: 0.0, grounded: true, crouch: 0.0, crouching: false, running: false, swimming: false, swim: 0.0, dive_to: None, motion: None, support: None, jolt: None, perch: None, conjuring: false, hands: None, ladder: None }
+        Actor { pos, yaw, held: None, pose: [0.0; 9], gesture: None, task: None, phase: 0.0, moved: 0.0, asleep: false, catching: 0.0, stuck: 0.0, dims: Dims::default(), roles: HUMAN_ROLES, species: String::new(), alt: 0.0, riding: None, aboard: None, seat_no: 0, carried_by: None, carried_until: 0.0, vy: 0.0, grounded: true, crouch: 0.0, crouching: false, running: false, swimming: false, swim: 0.0, dive_to: None, motion: None, support: None, jolt: None, perch: None, conjuring: false, hands: None, ladder: None, spot: None, lay: glam::Quat::IDENTITY }
     }
 
-    /// Sitting on something that carries it (a mount, a cart).
+    /// Sitting on something that carries it (a mount, a cart), or settled
+    /// at a spot (a bench, a bed).
     pub fn seated(&self) -> bool {
-        self.riding.is_some() || self.aboard.is_some()
+        self.riding.is_some() || self.aboard.is_some() || self.at_spot()
+    }
+
+    /// At a spot, not just on the way to it.
+    pub fn at_spot(&self) -> bool {
+        self.spot.as_ref().is_some_and(|s| s.stage != super::spots::Stage::Going)
     }
 
     /// Off its own feet: seated, or carried.
@@ -594,6 +604,10 @@ impl Actor {
         use glam::Quat;
         let mut q = Quat::IDENTITY;
         let mut any = false;
+        if self.lay != Quat::IDENTITY {
+            q = self.lay;
+            any = true;
+        }
         if hurt > 0.0 && !self.asleep && !self.carried() {
             let walking = (self.moved > 0.002) as u8 as f32;
             let step = self.phase.sin().max(0.0);
@@ -704,7 +718,7 @@ impl Actor {
     }
 
     pub fn eye(&self) -> Vec3 {
-        self.pos + Vec3::Y * self.eye_height()
+        self.pos + self.eye_offset()
     }
 
     /// How far crouching lowers a body (a fraction of its height).
@@ -713,6 +727,12 @@ impl Actor {
     /// How tall it stands right now.
     pub fn stand_height(&self) -> f32 {
         self.dims.height * (1.0 - Self::CROUCH_DROP * self.crouch)
+    }
+
+    /// Where the eyes are from the feet (world directions): over them
+    /// standing, along the body lying down.
+    pub fn eye_offset(&self) -> Vec3 {
+        glam::Quat::from_rotation_y(self.yaw) * (self.lay * (Vec3::Y * self.eye_height()))
     }
 
     /// Eye height above the feet right now.
@@ -771,7 +791,22 @@ impl Actor {
             goal[CROUCH] = 1.0;
             goal[NOD] = 0.8;
         }
-        if self.seated() {
+        if let Some(s) = self.spot.as_ref().filter(|s| s.stage == super::spots::Stage::In) {
+            // At a spot: as its body holds the posture (lying, a sleeper's
+            // head stays as it lies).
+            for i in 0..8 {
+                goal[i] = s.def.roles[i];
+            }
+            if self.asleep && s.def.tilt != [0.0; 3] {
+                goal[NOD] = s.def.roles[NOD];
+            }
+            if let Some([reach, lean]) = s.aim {
+                goal[L_FWD] = goal[L_FWD].max(reach);
+                goal[R_FWD] = goal[R_FWD].max(reach);
+                goal[LEAN] = goal[LEAN].max(lean);
+                goal[NOD] = goal[NOD].max(0.3);
+            }
+        } else if self.seated() {
             goal[CROUCH] = 0.55;
             goal[L_FWD] = goal[L_FWD].max(0.35);
             goal[R_FWD] = goal[R_FWD].max(0.35);

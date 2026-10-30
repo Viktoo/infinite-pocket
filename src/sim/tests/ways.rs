@@ -127,17 +127,20 @@ fn benches_seat_two_and_a_boat_crosses_the_lagoon() {
     // Two on the bench, then no room.
     s.sim.player.pos = Vec3::new(bp.x - 1.0, s.sim.snap.terrain.height(bp.x - 1.0, bp.z + 1.0), bp.z + 1.0);
     s.sim.act(me, Action::Ride { target: Target::Instance(bench_i) }).unwrap();
-    assert!(s.sim.player.aboard.is_some(), "sitting");
-    let bench_t = s.sim.player.aboard.unwrap();
+    s.run(1.0, 0.1);
+    assert!(s.sim.player.at_spot(), "sitting");
     let seat_y = s.sim.player.pos.y;
     assert!(seat_y > s.sim.snap.terrain.height(bp.x, bp.z) - 0.5, "on the bench, not in the ground");
     s.sim.cast.get_mut(bo).unwrap().a.pos = Vec3::new(bp.x + 1.0, s.sim.snap.terrain.height(bp.x + 1.0, bp.z + 1.0), bp.z + 1.0);
-    s.sim.act(b, Action::Ride { target: Target::Thing(bench_t) }).unwrap();
-    assert_eq!(s.sim.riders_in(bench_t).len(), 2, "two sit on it");
-    let seats: Vec<u8> = s.sim.riders_in(bench_t).iter().map(|r| r.1).collect();
-    assert!(seats.contains(&0) && seats.contains(&1), "side by side: {seats:?}");
+    s.sim.act(b, Action::Ride { target: Target::Instance(bench_i) }).unwrap();
+    s.run(3.0, 0.1);
+    let on = |s: &crate::sim::headless::Session, a: ActorId| s.sim.actor(a).unwrap().spot.as_ref().filter(|u| u.at.on == crate::sim::spots::SpotOn::Instance(bench_i)).map(|u| u.at.anchor);
+    let seats: Vec<u8> = [me, b].iter().filter_map(|a| on(&s, *a)).collect();
+    assert!(seats.len() == 2 && seats[0] != seats[1], "two side by side on it: {seats:?}");
+    assert!(s.sim.act(o, Action::Ride { target: Target::Instance(bench_i) }).is_err(), "no room for a third");
     s.sim.act(me, Action::Dismount).unwrap();
-    assert!(s.sim.player.aboard.is_none());
+    s.run(1.0, 0.1);
+    assert!(s.sim.player.spot.is_none());
     // Ola goes to the far shore, past the lagoon: she takes the boat.
     let far = crate::model::dry_near(&s.sim.snap.terrain, Vec3::new(h.x + 15.0, 0.0, h.z + 115.0));
     s.sim.cast.get_mut(ola).unwrap().plan.push_back(Action::Goto { target: Target::Point(far.to_array()), run: false });

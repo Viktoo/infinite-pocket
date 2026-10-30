@@ -815,7 +815,17 @@ impl Sim {
                 self.think_again(cid, 8.0);
             }
             Verb::Rest => {
-                self.plan(me, vec![Action::Gesture { kind: "sit".into(), to: None }, Action::Wait { secs: 15.0 }], "rest", false);
+                // On a bench or a chair near, if one is free; else down on the ground.
+                let spot = self.spot_for(me, &["rest"], pos, super::spots::REST_NEAR).and_then(|(s, _)| match s.on {
+                    super::spots::SpotOn::Thing(id) => Some(Target::Thing(id)),
+                    super::spots::SpotOn::Instance(i) => Some(Target::Instance(i)),
+                    super::spots::SpotOn::Ground => None,
+                });
+                let first = match spot {
+                    Some(t) => Action::Use { target: Some(t), on: None, at: None },
+                    None => Action::Gesture { kind: "sit".into(), to: None },
+                };
+                self.plan(me, vec![first, Action::Wait { secs: 15.0 }], "rest", false);
                 bump(self, &|x| x.fatigue = (x.fatigue - 0.25).max(0.0));
                 self.set_doing(cid, if sapient { "resting" } else { "lying down" });
                 self.think_again(cid, 16.0);

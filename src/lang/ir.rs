@@ -282,7 +282,11 @@ pub struct Drive {
 }
 
 /// What an anchor is for.
-pub const ANCHOR_KINDS: [&str; 8] = ["door", "hatch", "slot", "seat", "bed", "stairs", "part", "light"];
+pub const ANCHOR_KINDS: [&str; 9] = ["door", "hatch", "slot", "seat", "bed", "spot", "stairs", "part", "light"];
+
+/// How a body holds itself at a spot. The set grows only with a body
+/// contract for each (see `Body::postures`).
+pub const POSTURES: [&str; 7] = ["lie", "lie_side", "sit", "kneel", "stand", "lean", "perch"];
 
 /// A named point on a shape (local metres; `face` in degrees, 0 = +z, the
 /// way out of a doorway or the way a seat faces).
@@ -301,6 +305,18 @@ pub struct Anchor {
     /// What is set there (a slot's sword, a part's rope ladder): a type name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub holds: Option<String>,
+    /// A spot: how a body rests there (one of `POSTURES`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub posture: Option<String>,
+    /// A spot: what it is for, in the needs' words (sleep, rest, cook, work, pray…).
+    #[serde(default, rename = "use", skip_serializing_if = "Option::is_none")]
+    pub uses: Option<String>,
+    /// A spot: how many bodies it takes at once (its `holds` number).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub places: Option<u8>,
+    /// A spot: where the hands go (a stove top, a loom), local to the thing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach: Option<[f32; 3]>,
 }
 
 impl Anchor {
@@ -463,6 +479,99 @@ pub struct Body {
     /// a stoop straightened, so it lies flat once it has fallen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dead: Option<[f32; 8]>,
+    /// How it holds each posture it has its own way of holding (a dog's
+    /// `lie` curled, a swan's `sit` on its belly), by name (`POSTURES`); the
+    /// rest come from its gait (see `Body::posture`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub postures: Vec<(String, PostureDef)>,
+    /// Its limbs are joints the engine solves ("biped"): the shape draws
+    /// round `joint(i)` (see `JOINTS`) instead of working its limbs out.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rig: String,
+    /// Where its joints are at rest, where it differs from a person's made
+    /// to its height (local metres at its default look).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joints: Vec<(String, [f32; 3])>,
+}
+
+/// How a body holds a posture: role values (ROLES order, the way `rest`
+/// and `dead` are), a tilt of the whole body (degrees: back, turned about
+/// its own length, onto its right side) and how far its feet sit above the
+/// spot's surface (metres, scaled with it; a sitter's is below: its hips are
+/// on the seat).
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Default)]
+pub struct PostureDef {
+    #[serde(default)]
+    pub roles: [f32; 8],
+    #[serde(default)]
+    pub tilt: [f32; 3],
+    #[serde(default)]
+    pub lift: f32,
+}
+
+/// Rigs a body may opt into (`meta.body.rig`).
+pub const RIGS: [&str; 1] = ["biped"];
+
+/// A biped rig's joints, by number (`joint(i)` in a shape): points the
+/// engine solves each frame, in the body's own frame at its default look
+/// (metres; x right, y up, z forward).
+pub const JOINTS: [&str; 22] = [
+    "pelvis", "spine", "chest", "neck", "head", "face", "shoulder_l", "shoulder_r", "elbow_l", "elbow_r", "wrist_l", "wrist_r", "hand_l", "hand_r", "hip_l", "hip_r", "knee_l", "knee_r", "ankle_l", "ankle_r", "toe_l", "toe_r",
+];
+pub const J_PELVIS: usize = 0;
+pub const J_SPINE: usize = 1;
+pub const J_CHEST: usize = 2;
+pub const J_NECK: usize = 3;
+pub const J_HEAD: usize = 4;
+pub const J_FACE: usize = 5;
+/// Left of each pair; the right is the next.
+pub const J_SHOULDER: usize = 6;
+pub const J_ELBOW: usize = 8;
+pub const J_WRIST: usize = 10;
+pub const J_HAND: usize = 12;
+pub const J_HIP: usize = 14;
+pub const J_KNEE: usize = 16;
+pub const J_ANKLE: usize = 18;
+pub const J_TOE: usize = 20;
+
+/// A person's joints at rest, 1.75 m tall, standing on y = 0 facing +z,
+/// arms hanging (the figure's own proportions).
+pub const REST_JOINTS: [[f32; 3]; 22] = [
+    [0.0, 0.9, 0.0],
+    [0.0, 1.1, 0.0],
+    [0.0, 1.3, 0.0],
+    [0.0, 1.56, 0.0],
+    [0.0, 1.62, 0.0],
+    [0.0, 1.62, 0.1],
+    [-0.24, 1.42, 0.0],
+    [0.24, 1.42, 0.0],
+    [-0.255, 1.14, -0.012],
+    [0.255, 1.14, -0.012],
+    [-0.272, 0.91, 0.0],
+    [0.272, 0.91, 0.0],
+    [-0.28, 0.86, 0.008],
+    [0.28, 0.86, 0.008],
+    [-0.09, 0.9, 0.0],
+    [0.09, 0.9, 0.0],
+    [-0.0855, 0.5, 0.0],
+    [0.0855, 0.5, 0.0],
+    [-0.09, 0.1, -0.005],
+    [0.09, 0.1, -0.005],
+    [-0.0945, 0.035, 0.15],
+    [0.0945, 0.035, 0.15],
+];
+
+/// A rigged body's joints at rest: a person's made to its height, with
+/// those it places itself (`joints`) where it says.
+pub fn rest_joints(b: &Body) -> [[f32; 3]; 22] {
+    let k = b.height / 1.75;
+    let mut out = REST_JOINTS.map(|p| [p[0] * k, p[1] * k, p[2] * k]);
+    for (name, p) in &b.joints {
+        if let Some(i) = JOINTS.iter().position(|j| j == name) {
+            out[i] = *p;
+        }
+    }
+    out
 }
 
 /// The parts a body's `parts(x, y, z, k)` tells the place of, by number
@@ -473,7 +582,7 @@ pub const PARTS: &[&str] = &["hand", "other hand", "head", "chest"];
 
 impl Default for Body {
     fn default() -> Self {
-        Body { height: 1.75, eye: 1.65, radius: 0.35, reach: 2.4, grip: [0.3, 1.0, 0.3], seat: None, roles: Vec::new(), gait: "biped".into(), flies: false, arms: false, look: Vec::new(), usual: Vec::new(), from: None, rest: [0.0; 8], dead: None }
+        Body { height: 1.75, eye: 1.65, radius: 0.35, reach: 2.4, grip: [0.3, 1.0, 0.3], seat: None, roles: Vec::new(), gait: "biped".into(), flies: false, arms: false, look: Vec::new(), usual: Vec::new(), from: None, rest: [0.0; 8], dead: None, postures: Vec::new(), rig: String::new(), joints: Vec::new() }
     }
 }
 
@@ -488,6 +597,36 @@ impl Body {
     /// Slider index (0 = k.a) by name.
     pub fn slider(&self, name: &str) -> Option<usize> {
         self.look.iter().position(|l| l.0 == name)
+    }
+    /// How it holds a posture: its own way, else its gait's. A body that
+    /// can't hold one (a snake can't kneel) holds the nearest it can.
+    pub fn posture(&self, name: &str) -> PostureDef {
+        if let Some((_, p)) = self.postures.iter().find(|(n, _)| n == name) {
+            return p.clone();
+        }
+        let r = |pairs: &[(usize, f32)]| {
+            let mut roles = [0.0f32; 8];
+            for (i, v) in pairs {
+                roles[*i] = *v;
+            }
+            roles
+        };
+        let (raise, reach, lean, head, crouch) = (0, 2, 4, 5, 6);
+        let h = self.height;
+        match (self.gait.as_str(), name) {
+            ("biped", "lie") => PostureDef { roles: r(&[(raise, 0.06), (raise + 1, 0.06)]), tilt: [90.0, 0.0, 0.0], lift: 0.07 * h },
+            ("biped", "lie_side") => PostureDef { roles: r(&[(crouch, 0.35), (reach, 0.35), (reach + 1, 0.25), (head, 0.2)]), tilt: [90.0, 90.0, 0.0], lift: 0.11 * h },
+            ("biped", "sit" | "perch") => PostureDef { roles: r(&[(crouch, 0.55), (reach, 0.3), (reach + 1, 0.3)]), tilt: [0.0; 3], lift: -0.383 * h },
+            ("biped", "kneel") => PostureDef { roles: r(&[(crouch, 0.75), (lean, 0.08)]), tilt: [0.0; 3], lift: 0.0 },
+            ("biped", "lean") => PostureDef { roles: r(&[(head, -0.1)]), tilt: [-7.0, 0.0, 0.0], lift: 0.0 },
+            // Four legs: folded under it, head down on its paws; on its side.
+            ("quad", "lie" | "kneel") => PostureDef { roles: r(&[(crouch, 1.0), (head, 0.45)]), tilt: [0.0; 3], lift: 0.0 },
+            ("quad", "lie_side") => PostureDef { roles: r(&[(crouch, 0.4), (head, 0.2)]), tilt: [0.0, 0.0, 85.0], lift: self.radius * 0.6 },
+            ("quad", "sit" | "perch") => PostureDef { roles: r(&[(crouch, 0.5), (head, -0.15)]), tilt: [0.0; 3], lift: 0.0 },
+            // Coiled, or settled low.
+            ("slither", "lie" | "lie_side" | "sit" | "kneel" | "perch") => PostureDef { roles: r(&[(crouch, 1.0)]), tilt: [0.0; 3], lift: 0.0 },
+            _ => PostureDef::default(),
+        }
     }
 }
 

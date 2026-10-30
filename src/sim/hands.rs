@@ -178,7 +178,8 @@ impl Sim {
     /// The traveler's body seen from the eye at `cam`: drawn about the
     /// eye, turned with the view, head and chest cut away.
     pub fn own_view(&self, cam: &Camera) -> Option<OwnView> {
-        if self.fallen() {
+        // Fallen, or lying down: no arms in view.
+        if self.fallen() || self.player.lay != Quat::IDENTITY {
             return None;
         }
         let body = self.own_body_type()?.clone();

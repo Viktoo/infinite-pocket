@@ -152,7 +152,7 @@ impl Sim {
     /// the nearest way in, or under something big and solid (a tree).
     pub fn shelter_for(&mut self, cid: i64) -> Option<(Target, String)> {
         let pos = self.cast.get(cid)?.a.pos;
-        if let Some(bed) = self.bed_for(cid).filter(|b| (*b - pos).length() < 160.0) {
+        if let Some(bed) = self.bed_for(cid).map(|(s, _)| s.at).filter(|b| (*b - pos).length() < 160.0) {
             return Some((Target::Point(bed.to_array()), "home".into()));
         }
         let door = self.rooms.iter().filter_map(|r| r.doors.first().map(|d| d.1)).map(|p| ((p - pos).length(), p)).filter(|(d, _)| *d < 70.0).min_by(|a, b| a.0.total_cmp(&b.0));

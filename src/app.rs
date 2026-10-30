@@ -479,7 +479,9 @@ impl App {
 
     fn camera(&self) -> Camera {
         let p = self.sim.player.pos;
-        let cam = Camera { pos: Vec3::new(p.x, self.cam_y, p.z), yaw: self.sim.player.yaw, pitch: self.pitch, fov_y: FOV_Y, roll: 0.0 };
+        // Lying down, the eyes are along the body, not over the feet.
+        let o = self.sim.player.eye_offset();
+        let cam = Camera { pos: Vec3::new(p.x + o.x, self.cam_y, p.z + o.z), yaw: self.sim.player.yaw, pitch: self.pitch, fov_y: FOV_Y, roll: 0.0 };
         if !self.sim.fallen() {
             return cam;
         }
@@ -757,6 +759,11 @@ impl App {
     fn use_pointed(&mut self) {
         // Riding or driving: e with nothing else in view (or at the mount
         // or vehicle itself) gets down.
+        // At a spot (a bench, a bed): e gets up.
+        if self.sim.player.spot.is_some() {
+            self.player_act(Action::Dismount);
+            return;
+        }
         let mount = self.sim.player.riding.map(Target::Actor).or(self.sim.player.aboard.map(Target::Thing));
         if let Some(m) = mount {
             let pointed = self.pointed_thing().filter(|_| self.pointed.as_ref().is_some_and(|p| p.dist < 3.2));
@@ -1407,6 +1414,11 @@ impl App {
                 if dir != Vec3::ZERO {
                     self.sim.player.task = None;
                 }
+            } else if dir != Vec3::ZERO && self.sim.player.spot.is_some() {
+                // Walking off a bench or out of bed: up first.
+                if self.sim.player.at_spot() && self.sim.player.spot.as_ref().is_some_and(|s| s.stage == crate::sim::spots::Stage::In) {
+                    self.player_act(Action::Dismount);
+                }
             } else if dir != Vec3::ZERO {
                 self.sim.player.running = self.always_run || self.shift_run;
                 let delta = dir * WALK_SPEED * self.sim.gait_factor(ActorId::Player) * dt;
@@ -1430,7 +1442,7 @@ impl App {
         }
         // Wading, the view stays over the water; swimming, it goes where the body does.
         let feet = if self.sim.player.swimming { self.sim.player.pos.y } else { self.sim.player.pos.y.max(self.snap.terrain.water(self.sim.player.pos.x, self.sim.player.pos.z) - 0.4) };
-        let eye = feet + self.sim.player.eye_height();
+        let eye = feet + self.sim.player.eye_offset().y;
         // In a closed cab, the view is from just over it.
         let eye = eye + self.sim.eye_lift(Vec3::new(self.sim.player.pos.x, eye, self.sim.player.pos.z));
         // Smooth over stairs; follow a jump or a fall at once.

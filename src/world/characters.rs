@@ -78,6 +78,10 @@ pub struct SavedState {
     /// Their body's properties, where they differ from their species'.
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
     pub props: serde_json::Map<String, serde_json::Value>,
+    /// At a spot (in bed, on a bench), in the simulation's own shape
+    /// (`sim::spots::SpotUse`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spot: Option<serde_json::Value>,
     /// Gone outside their hours (night beings by day).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub away: bool,

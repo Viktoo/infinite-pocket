@@ -251,6 +251,9 @@ impl Sim {
             let mut g = super::npc::body_inst(&t.a, body, &self.sliders_of(&t.own, &t.a.dims), 0.0);
             let shut = if t.a.asleep { 1.0 } else { super::render::blink(self.t, 1_000_000 + t.no as i64) };
             g.set_face(0.0, shut, (self.t % 3600.0) as f32 + t.no as f32);
+            if let Some(q) = t.a.sway(self.t, 0.0) {
+                g.set_tilt(q);
+            }
             out.push((ActorId::Traveler(t.no), g));
         }
         out

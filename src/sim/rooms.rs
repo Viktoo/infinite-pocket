@@ -180,16 +180,6 @@ impl Sim {
         None
     }
 
-    /// A bed for a character in the house by their home, if there is one.
-    pub fn bed_for(&self, cid: i64) -> Option<Vec3> {
-        let home = self.cast.get(cid)?.def.home;
-        let r = self.rooms.iter().filter(|r| !r.beds.is_empty()).min_by(|a, b| (a.g.pos() - home).length().total_cmp(&(b.g.pos() - home).length()))?;
-        if (r.g.pos() - home).length() > r.half.x.max(r.half.z) * r.g.pos_scale[3] + 12.0 {
-            return None;
-        }
-        Some(r.beds[(cid.unsigned_abs() as usize) % r.beds.len()])
-    }
-
     /// Whether a body of its full height would stand clear at `p` (room to stand up).
     pub fn room_to_stand(&mut self, who: ActorId, p: Vec3) -> bool {
         let Some(h) = self.actor(who).map(|a| a.dims.height) else { return true };

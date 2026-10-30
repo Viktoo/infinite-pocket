@@ -52,6 +52,7 @@ pub mod rules;
 pub mod scorer;
 pub mod shape;
 pub mod social;
+pub mod spots;
 pub mod surprise;
 pub mod things;
 pub mod tool;
@@ -439,6 +440,12 @@ pub struct Sim {
     pub rooms: Vec<rooms::Room>,
     /// Stairs and ladders (see `climb`).
     pub climbs: Vec<climb::Climb>,
+    /// Placed shapes with spots on them (beds, benches, stoves), and where (see `spots`).
+    pub spot_insts: Vec<(i64, Vec3)>,
+    /// Places kept for those on their way to them (a bed for the night), until when.
+    pub spot_claims: HashMap<ActorId, (spots::SpotRef, f64)>,
+    /// How far above its anchor each spot's surface is, by type and anchor.
+    spot_tops: parking_lot::Mutex<HashMap<(u32, u8), f32>>,
     /// The ways between levels (see `levels`), and each body's next place
     /// on its way there, remembered for a moment: (where to, when, next).
     pub levels: levels::Levels,
@@ -528,6 +535,9 @@ impl Sim {
             dug_dirty: false,
             rooms: rooms::rooms_of(&snap),
             climbs: climb::climbs_of(&snap),
+            spot_insts: spots::insts_with_spots(&snap),
+            spot_tops: Default::default(),
+            spot_claims: Default::default(),
             levels: Default::default(),
             level_ways: Default::default(),
             paths: Default::default(),
@@ -907,6 +917,7 @@ impl Sim {
         }
         self.rooms = rooms::rooms_of(&snap);
         self.climbs = climb::climbs_of(&snap);
+        self.spot_insts = spots::insts_with_spots(&snap);
         self.levels = levels::levels_of(&snap, &self.climbs, &self.rooms);
         self.level_ways.lock().clear();
         self.paths.forget();
@@ -985,6 +996,7 @@ impl Sim {
         self.step_travelers(dt);
         self.place_hands();
         self.update_riders();
+        self.update_spots(dt);
         self.step_social(dt);
         self.step_physics(dt);
         self.step_motions(dt);

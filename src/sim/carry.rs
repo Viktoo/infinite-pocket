@@ -222,11 +222,16 @@ impl Sim {
         if o.dims.mass > self.strength(who) * CARRY_SHARE {
             return fail(format!("{oname} is too big to pick up ({:.0} kg)", o.dims.mass));
         }
-        if o.carried() || self.rider_of(other).is_some() {
+        // Curled up in its basket or on a cushion, it is lifted out of it.
+        if (o.riding.is_some() || o.aboard.is_some() || o.carried_by.is_some()) || self.rider_of(other).is_some() {
             return fail(format!("{name} can't get hold of {oname} now"));
         }
         if !self.within_touch(who, other) {
             return Err(ActErr::TooFar { at: o.pos, dist: self.gap(who, other) });
+        }
+        if let Some(a) = self.actor_mut(other) {
+            a.spot = None;
+            a.lay = glam::Quat::IDENTITY;
         }
         let ease = self.ease_with(other, who);
         let temper = self.temper_of(other).unwrap_or_default();

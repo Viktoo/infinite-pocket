@@ -414,6 +414,7 @@ impl<'s> Cx<'s> {
             let mut size = None;
             let mut to = None;
             let mut holds = None;
+            let (mut posture, mut uses, mut places, mut reach) = (None, None, None, None);
             for prop in o.properties.iter() {
                 let js::ObjectPropertyKind::ObjectProperty(p) = prop else { continue };
                 let Some(key) = self.obj_key(p, "meta.anchors") else { continue };
@@ -432,12 +433,22 @@ impl<'s> Cx<'s> {
                         Some(v) if v.len() == 2 && v.iter().all(|x| x.is_finite() && *x > 0.1 && *x <= 20.0) => size = Some([v[0], v[1]]),
                         _ => self.err(p.span, "an anchor's size is [width, height] in metres"),
                     },
-                    "holds" => match &p.value {
-                        Expression::StringLiteral(s) if !s.value.trim().is_empty() => holds = Some(s.value.trim().to_lowercase().chars().take(48).collect()),
-                        _ => self.err(p.span, "an anchor's holds is the name of a type"),
+                    "holds" => match (&p.value, literal_num(&p.value)) {
+                        (Expression::StringLiteral(s), _) if !s.value.trim().is_empty() => holds = Some(s.value.trim().to_lowercase().chars().take(48).collect()),
+                        (_, Some(v)) if v.is_finite() && v >= 1.0 && v <= 12.0 => places = Some(v.round() as u8),
+                        _ => self.err(p.span, "an anchor's holds is the name of a type (a slot, a part), or how many bodies a spot takes (1 to 12)"),
                     },
+                    "posture" => match &p.value {
+                        Expression::StringLiteral(s) if POSTURES.contains(&s.value.as_str()) => posture = Some(s.value.to_string()),
+                        _ => self.err(p.span, format!("a spot's posture is one of {}", POSTURES.join(", "))),
+                    },
+                    "use" => match &p.value {
+                        Expression::StringLiteral(s) if !s.value.trim().is_empty() && s.value.len() <= 24 => uses = Some(s.value.trim().to_lowercase()),
+                        _ => self.err(p.span, "a spot's use is what it is for, in a word (sleep, rest, cook, work, eat, pray…)"),
+                    },
+                    "reach" => reach = self.point(p, "a spot's reach"),
                     "name" => {}
-                    _ => self.err(p.span, format!("unknown anchor key '{key}' (kind, at, face, size, to, holds)")),
+                    _ => self.err(p.span, format!("unknown anchor key '{key}' (kind, at, face, size, to, holds, posture, use, reach)")),
                 }
             }
             match (kind, at) {
@@ -458,7 +469,20 @@ impl<'s> Cx<'s> {
                         self.err(o.span, format!("a {kind} anchor needs holds: the name of what is there"));
                         continue;
                     }
-                    out.push(Anchor { kind, at, face, size, to, holds });
+                    if kind == "spot" && posture.is_none() {
+                        self.err(o.span, format!("a spot anchor needs posture: how a body rests there ({})", POSTURES.join(", ")));
+                        continue;
+                    }
+                    if kind != "spot" && (posture.is_some() || uses.is_some() || reach.is_some()) {
+                        self.err(o.span, format!("posture, use and reach belong to spot anchors (this is a {kind})"));
+                        continue;
+                    }
+                    if kind == "spot" && size.is_none() {
+                        // A spot's size is its extent; the default fits one body.
+                        let lies = posture.as_deref().is_some_and(|p| p.starts_with("lie"));
+                        size = Some(if lies { [0.9, 2.0] } else { [0.6, 0.6] });
+                    }
+                    out.push(Anchor { kind, at, face, size, to, holds, posture, uses, places, reach });
                 }
                 _ => self.err(o.span, "each anchor needs kind and at"),
             }
@@ -822,6 +846,66 @@ impl<'s> Cx<'s> {
                     }
                     _ => bad(self, format!("meta.body.{key} must be an object of role: amount, e.g. {{ lean: 0.3, reach_r: 0.5 }}")),
                 },
+                "postures" => match &p.value {
+                    Expression::ObjectExpression(po) => {
+                        for pp in po.properties.iter() {
+                            let js::ObjectPropertyKind::ObjectProperty(pp) = pp else { continue };
+                            let Some(name) = self.obj_key(pp, "meta.body.postures") else { continue };
+                            if !POSTURES.contains(&name.as_str()) {
+                                bad(self, format!("unknown posture '{name}' in meta.body.postures (use {})", POSTURES.join(", ")));
+                                continue;
+                            }
+                            let Expression::ObjectExpression(def) = &pp.value else {
+                                bad(self, format!("meta.body.postures.{name} must be {{ roles: {{ crouch: 1 }}, tilt: [back, turn, side] degrees, lift: m }}"));
+                                continue;
+                            };
+                            let mut d = super::ir::PostureDef::default();
+                            for dp in def.properties.iter() {
+                                let js::ObjectPropertyKind::ObjectProperty(dp) = dp else { continue };
+                                let Some(dk) = self.obj_key(dp, "a posture") else { continue };
+                                match (dk.as_str(), &dp.value) {
+                                    ("roles", Expression::ObjectExpression(ro)) => match self.role_pose(ro, &format!("meta.body.postures.{name}.roles")) {
+                                        Some(r) => d.roles = r,
+                                        None => bad(self, format!("meta.body.postures.{name}.roles is role: amount, e.g. {{ crouch: 1 }}")),
+                                    },
+                                    ("tilt", v) => match literal_nums(v) {
+                                        Some(t) if t.len() == 3 && t.iter().all(|x| x.is_finite() && x.abs() <= 180.0) => d.tilt = [t[0], t[1], t[2]],
+                                        _ => bad(self, format!("meta.body.postures.{name}.tilt is [back, turn, side] in degrees")),
+                                    },
+                                    ("lift", v) => match literal_num(v) {
+                                        Some(l) if l.is_finite() && l.abs() <= 10.0 => d.lift = l,
+                                        _ => bad(self, format!("meta.body.postures.{name}.lift is metres above the spot's surface")),
+                                    },
+                                    _ => bad(self, format!("unknown key '{dk}' in meta.body.postures.{name} (roles, tilt, lift)")),
+                                }
+                            }
+                            b.postures.retain(|(n, _)| *n != name);
+                            b.postures.push((name, d));
+                        }
+                    }
+                    _ => bad(self, "meta.body.postures must be an object of posture: { roles, tilt, lift }".into()),
+                },
+                "rig" => match &p.value {
+                    Expression::StringLiteral(s) if RIGS.contains(&s.value.as_str()) => b.rig = s.value.to_string(),
+                    _ => bad(self, format!("meta.body.rig is one of {}", RIGS.join(", "))),
+                },
+                "joints" => match &p.value {
+                    Expression::ObjectExpression(jo) => {
+                        for jp in jo.properties.iter() {
+                            let js::ObjectPropertyKind::ObjectProperty(jp) = jp else { continue };
+                            let Some(name) = self.obj_key(jp, "meta.body.joints") else { continue };
+                            if !JOINTS.contains(&name.as_str()) {
+                                bad(self, format!("unknown joint '{name}' in meta.body.joints (use {})", JOINTS.join(", ")));
+                                continue;
+                            }
+                            match literal_nums(&jp.value) {
+                                Some(v) if v.len() == 3 && v.iter().all(|x| x.is_finite() && x.abs() <= 80.0) => b.joints.push((name, [v[0], v[1], v[2]])),
+                                _ => bad(self, format!("meta.body.joints.{name} must be [x, y, z] in metres")),
+                            }
+                        }
+                    }
+                    _ => bad(self, "meta.body.joints must be an object of joint: [x, y, z]".into()),
+                },
                 "from" => match &p.value {
                     Expression::StringLiteral(s) if !s.value.trim().is_empty() && s.value.len() <= 64 => b.from = Some(s.value.trim().to_string()),
                     _ => bad(self, "meta.body.from must be the name of the body it was written from".into()),
@@ -865,7 +949,7 @@ impl<'s> Cx<'s> {
                     }
                     _ => bad(self, "meta.body.look must be an object of [lo, hi] ranges, e.g. { height: [1.5, 2.0] }".into()),
                 },
-                _ => bad(self, format!("unknown key meta.body.{key} (height, eye, radius, reach, grip, seat, roles, gait, flies, arms, look, from, rest, dead)")),
+                _ => bad(self, format!("unknown key meta.body.{key} (height, eye, radius, reach, grip, seat, roles, gait, flies, arms, look, from, rest, dead, postures, rig, joints)")),
             }
         }
         b.eye = eye.unwrap_or(b.height * 0.92).min(b.height * 1.2);
@@ -875,6 +959,34 @@ impl<'s> Cx<'s> {
             return None;
         }
         (errs == 0).then_some(b)
+    }
+
+    /// Role values by name, `{ crouch: 1, lean: 0.2 }` (ROLES order out).
+    fn role_pose(&mut self, ro: &js::ObjectExpression, what: &str) -> Option<[f32; 8]> {
+        let mut pose = [0.0f32; 8];
+        let mut ok = true;
+        for rp in ro.properties.iter() {
+            let js::ObjectPropertyKind::ObjectProperty(rp) = rp else { continue };
+            let Some(name) = self.obj_key(rp, what) else { continue };
+            let names: Vec<String> = match name.as_str() {
+                "reach" | "raise" => vec![format!("{name}_l"), format!("{name}_r")],
+                n => vec![role_alias(n)],
+            };
+            for name in names {
+                match (ROLES.iter().position(|r| *r == name).filter(|i| *i < 8), literal_num(&rp.value)) {
+                    (Some(i), Some(v)) if v.is_finite() && v.abs() <= 1.5 => pose[i] = v,
+                    (None, _) => {
+                        self.err(rp.span, format!("unknown role '{name}' in {what} (use {})", ROLES[..8].join(", ")));
+                        ok = false;
+                    }
+                    _ => {
+                        self.err(rp.span, format!("{what}.{name} must be a number in [-1.5, 1.5]"));
+                        ok = false;
+                    }
+                }
+            }
+        }
+        ok.then_some(pose)
     }
 
     /// `meta.sound`: hard, dry, ring (and leafy), each a number 0–1.

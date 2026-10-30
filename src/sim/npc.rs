@@ -243,7 +243,7 @@ impl Npc {
     }
 
     pub fn saved(&self, t: f64) -> SavedState {
-        SavedState { x: self.a.pos.x, z: self.a.pos.z, y: Some(self.a.pos.y), yaw: self.a.yaw, asleep: self.a.asleep, needs: Some(self.needs), held: self.a.held, goal: self.goal.clone(), t, dead: self.dead, dressed: self.dressed, tricks: self.tricks.clone(), born: self.born, parents: self.parents.clone(), lineage: self.lineage, last_birth: self.last_birth, frights: self.frights, habit: super::surprise::habit_now(self.habit, t - self.habit_at), work: self.work(), props: Default::default(), away: self.away, seen_dead: self.seen_dead.clone() }
+        SavedState { x: self.a.pos.x, z: self.a.pos.z, y: Some(self.a.pos.y), yaw: self.a.yaw, asleep: self.a.asleep, needs: Some(self.needs), held: self.a.held, goal: self.goal.clone(), t, dead: self.dead, dressed: self.dressed, tricks: self.tricks.clone(), born: self.born, parents: self.parents.clone(), lineage: self.lineage, last_birth: self.last_birth, frights: self.frights, habit: super::surprise::habit_now(self.habit, t - self.habit_at), work: self.work(), props: Default::default(), spot: self.a.spot.as_ref().filter(|s| s.stage == super::spots::Stage::In).and_then(|s| serde_json::to_value(s).ok()), away: self.away, seen_dead: self.seen_dead.clone() }
     }
 
     pub fn gpu(&self, body: &TypeEntry) -> GpuInst {
@@ -335,6 +335,13 @@ impl Cast {
         let rng = crate::noise::pcg(def.id as u32 ^ 0xC0FFEE ^ seed as u32);
         let mut a = Actor::new(pos, s.yaw);
         a.asleep = s.asleep;
+        // Back where they lay or sat, already settled.
+        a.spot = s.spot.clone().and_then(|v| serde_json::from_value::<super::spots::SpotUse>(v).ok()).map(|mut u| {
+            u.stage = super::spots::Stage::In;
+            u.since = f64::MIN / 4.0;
+            u.until = 0.0;
+            Box::new(u)
+        });
         let traits = Traits::from_persona(&def.persona, rng);
         let needs = s.needs.unwrap_or_else(|| {
             let r = |k: u32| crate::noise::u2f(crate::noise::pcg(rng ^ k)) * 0.4;
@@ -842,6 +849,16 @@ impl Sim {
     /// Advance an actor's current task. True while it is still running.
     pub fn run_task(&mut self, who: ActorId, dt: f32) -> bool {
         let Some(task) = self.actor(who).and_then(|a| a.task.clone()) else { return false };
+        // At a spot: getting up first (see `update_spots`), then off.
+        if matches!(task, Task::Goto { .. } | Task::Move { .. } | Task::Follow { .. }) && self.actor(who).is_some_and(|a| a.spot.is_some()) {
+            if self.actor(who).and_then(|a| a.spot.as_ref()).is_some_and(|s| s.stage == super::spots::Stage::Going) {
+                if let Some(a) = self.actor_mut(who) {
+                    a.spot = None;
+                }
+            } else {
+                return true;
+            }
+        }
         // A long way to go: characters take their own mount if it is near.
         if let (ActorId::Npc(_), Task::Goto { target, .. }) = (who, &task) {
             if self.actor(who).is_some_and(|a| a.riding.is_none()) {
@@ -1050,7 +1067,7 @@ impl Sim {
     }
 
     /// Walk towards a point. False when stuck.
-    fn step_toward(&mut self, who: ActorId, p: Vec3, speed: f32, dt: f32) -> bool {
+    pub(super) fn step_toward(&mut self, who: ActorId, p: Vec3, speed: f32, dt: f32) -> bool {
         let Some(me) = self.actor(who).map(|a| a.pos) else { return false };
         // Through doorways, up stairs and round what is in the way: the
         // next step on the way.

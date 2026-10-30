@@ -141,6 +141,9 @@ pub struct Body {
     pub crouch: f32,
     pub alt: f32,
     pub flags: u8,
+    /// How a posture tips the body (lying in a bed): a tilt's x, y, z.
+    #[serde(default)]
+    pub lay: [f32; 3],
 }
 
 /// A thing as the guest draws it: everything once (and again when it
@@ -295,6 +298,12 @@ pub const GROUNDED: u8 = 8;
 pub const ASLEEP: u8 = 16;
 pub const CONJURING: u8 = 32;
 
+/// A tilt sent as its x, y, z (w ≥ 0 implied).
+fn lay_quat(v: [f32; 3]) -> glam::Quat {
+    let w = (1.0 - v[0] * v[0] - v[1] * v[1] - v[2] * v[2]).max(0.0).sqrt();
+    glam::Quat::from_xyzw(v[0], v[1], v[2], w).normalize()
+}
+
 impl Body {
     pub fn of(a: &crate::sim::actor::Actor, pitch: f32) -> Body {
         let mut flags = 0;
@@ -303,7 +312,8 @@ impl Body {
                 flags |= f;
             }
         }
-        Body { pos: a.pos.to_array(), yaw: a.yaw, pitch, pose: a.pose, phase: a.phase, moved: a.moved, crouch: a.crouch, alt: a.alt, flags }
+        let q = if a.lay.w < 0.0 { -a.lay } else { a.lay };
+        Body { pos: a.pos.to_array(), yaw: a.yaw, pitch, pose: a.pose, phase: a.phase, moved: a.moved, crouch: a.crouch, alt: a.alt, flags, lay: [q.x, q.y, q.z] }
     }
 
     /// Put this onto an actor (not its place in seats or hands: those are
@@ -322,6 +332,7 @@ impl Body {
         a.grounded = self.flags & GROUNDED != 0;
         a.asleep = self.flags & ASLEEP != 0;
         a.conjuring = self.flags & CONJURING != 0;
+        a.lay = lay_quat(self.lay);
     }
 
     /// Part way from `self` to `b` (0..1), for drawing between two.
@@ -339,6 +350,11 @@ impl Body {
         }
         out.crouch = mix(self.crouch, b.crouch);
         out.alt = mix(self.alt, b.alt);
+        out.lay = {
+            let q = lay_quat(self.lay).slerp(lay_quat(b.lay), k);
+            let q = if q.w < 0.0 { -q } else { q };
+            [q.x, q.y, q.z]
+        };
         // The walk phase runs on; a wrap shouldn't spin the legs backwards.
         out.phase = if (b.phase - self.phase).abs() < 3.0 { mix(self.phase, b.phase) } else { b.phase };
         out

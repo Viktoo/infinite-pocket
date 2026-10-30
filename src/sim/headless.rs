@@ -676,7 +676,7 @@ pub fn act_once(s: &mut Session, who: ActorId, action: super::Action, run: f32) 
     while t < run {
         s.step(dt);
         t += dt;
-        let busy = s.sim.actor(who).is_some_and(|a| a.task.is_some()) || match who {
+        let busy = s.sim.actor(who).is_some_and(|a| a.task.is_some() || a.spot.as_ref().is_some_and(|x| x.stage == super::spots::Stage::Going)) || match who {
             ActorId::Player | ActorId::Traveler(_) => !s.sim.player_plan.is_empty(),
             ActorId::Npc(c) => s.sim.cast.get(c).is_some_and(|n| !n.plan.is_empty()),
         };
