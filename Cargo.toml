@@ -46,6 +46,11 @@ winit = "0.30.13"
 [target.'cfg(target_os = "macos")'.dependencies]
 whisper-rs = { version = "0.16", features = ["metal"] }
 
+# Shaders on Windows through DXC, built in: without it wgpu falls back to
+# FXC, which takes minutes over a world's shader (DXC isn't made for ARM).
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+wgpu = { version = "30.0.1", features = ["static-dxc"] }
+
 [features]
 # Long scenarios (a village day, a meadow fire fought, generations of
 # wolves, a crowd at speed): `cargo test --features slow-tests`.
