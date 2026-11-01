@@ -171,6 +171,7 @@ fn run(args: Vec<String>) -> Result<()> {
         Some("bench") => bench(&args[1..]),
         Some("selftest") => selftest(),
         Some("gpubench") => gpubench(&args[1..]),
+        Some("shaderbench") => shaderbench(&args[1..]),
         Some("check") => check_file(&args[1..]),
         Some("author") => author::cli(&args[1..]),
         Some("sim") => sim::headless::run_sim_cli(&args[1..]),
@@ -1201,6 +1202,38 @@ thread_local! {
 
 /// `pocket gpubench FILE --at x,z,yawDeg [--px 640x360 | --size COLSxROWS] [--breakdown]`:
 /// GPU time for one view; with `--breakdown`, what each part of a frame costs.
+/// How long a world's shader takes to build, each entry point on its own,
+/// as on first play: the source is made new each run, so no cache helps.
+fn shaderbench(args: &[String]) -> Result<()> {
+    let path = PathBuf::from(args.first().context("usage: pocket shaderbench FILE")?);
+    let l = load(&path)?;
+    let gpu = l.gpu.clone().context("no GPU")?;
+    let mut types: Vec<(u32, &lang::CompiledType)> = l.snap.scene.types.values().map(|e| (e.id, e.ct.as_ref())).collect();
+    types.sort_by_key(|(id, _)| *id);
+    if let Some(n) = flag(args, "--types").and_then(|n| n.parse::<usize>().ok()) {
+        types.truncate(n);
+    }
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos() as u32;
+    let src = render::shader::assemble(&types).replace("dither = bayer4(gid.x, gid.y);", &format!("dither = bayer4(gid.x, gid.y) + select(0.0, {}.0, G.dims.x == 4294967295u);", nonce % 100_000));
+    println!("{} ({} types, {} KB of WGSL)", gpu.name, types.len(), src.len() / 1024);
+    let t0 = Instant::now();
+    render::shader::validate(&src).map_err(|e| anyhow::anyhow!(e))?;
+    println!("  validate      {:>8.0} ms", t0.elapsed().as_secs_f64() * 1000.0);
+    let t0 = Instant::now();
+    let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("bench"), source: wgpu::ShaderSource::Wgsl(src.as_str().into()) });
+    println!("  module        {:>8.0} ms", t0.elapsed().as_secs_f64() * 1000.0);
+    let mut total = 0.0;
+    for entry in ["render_main", "probe_main", "heightmap_main", "heightmap_fine_main"] {
+        let t0 = Instant::now();
+        let _p = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&gpu.layout), module: &module, entry_point: Some(entry), compilation_options: Default::default(), cache: None });
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        total += ms;
+        println!("  {entry:<20}{ms:>8.0} ms");
+    }
+    println!("  all entries   {total:>8.0} ms");
+    Ok(())
+}
+
 fn gpubench(args: &[String]) -> Result<()> {
     let path = PathBuf::from(args.first().context("usage: pocket gpubench FILE --at x,z,yawDeg")?);
     let (x, z, yaw) = parse_at(args)?;
