@@ -98,7 +98,7 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 Then open a new terminal, so `cargo` is found.
 
 ```bash
-cargo install --locked --git https://github.com/Viktoo/infinite-pocket --tag v0.3.0
+cargo install --locked --git https://github.com/Viktoo/infinite-pocket --tag v0.4.0
 ```
 
 ### Windows
@@ -116,7 +116,7 @@ winget install Rustlang.Rustup Kitware.CMake LLVM.LLVM Git.Git
 Then open a new PowerShell, so `cargo` is found.
 
 ```powershell
-cargo install --locked --git https://github.com/Viktoo/infinite-pocket --tag v0.3.0
+cargo install --locked --git https://github.com/Viktoo/infinite-pocket --tag v0.4.0
 ```
 
 Then run `pocket`. To host, allow it on private networks when Windows Firewall asks. To update, run the `cargo install` line again with the new release's tag.
