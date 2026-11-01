@@ -708,6 +708,22 @@ impl Mixer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Seconds of CPU this thread has used (wall time elsewhere).
+    fn thread_cpu() -> f32 {
+        #[cfg(unix)]
+        {
+            let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+            // SAFETY: a valid timespec to write into.
+            unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+            ts.tv_sec as f32 + ts.tv_nsec as f32 * 1e-9
+        }
+        #[cfg(not(unix))]
+        {
+            static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+            T0.get_or_init(std::time::Instant::now).elapsed().as_secs_f32()
+        }
+    }
     use crate::audio::call::guess;
 
     const SR: f32 = 48000.0;
@@ -793,12 +809,15 @@ mod tests {
         for i in 0..10u64 {
             m.apply(Cmd::Texture { key: i, at: At::Point(Vec3::new(0.0, 0.0, i as f32 * 2.0)), mat: Material { hard: 0.2, dry: 0.3, ring: 0.0, leafy: 1.0 }, size: 0.5, drive: 0.8, roar: if i == 0 { 0.8 } else { 0.0 }, gain: 1.0 });
         }
-        let t0 = std::time::Instant::now();
+        // This thread's own time: other tests share the cores.
+        let t0 = thread_cpu();
         let out = m.render(4.0);
-        let took = t0.elapsed().as_secs_f32();
+        let took = thread_cpu() - t0;
         assert!(out.iter().all(|x| x.is_finite() && x.abs() <= 1.0));
-        // Under a tenth of one core in release (debug builds are far slower).
-        let limit = if cfg!(debug_assertions) { 20.0 } else { 0.6 };
+        // About 0.26 s on a fast core in release; a third of a core leaves
+        // room for a slow core shared with other tests (debug builds are far
+        // slower), and still catches it getting several times slower.
+        let limit = if cfg!(debug_assertions) { 20.0 } else { 1.3 };
         assert!(took < limit, "4 s of a crowded scene took {took:.2} s");
     }
 

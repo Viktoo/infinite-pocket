@@ -1035,15 +1035,15 @@ mod tests {
     use parking_lot::Mutex;
 
     /// A game on `db` (drawn on the CPU), hosting or a guest, with an LLM
-    /// that always says the same.
-    fn game(db: Arc<Db>, together: Option<Together>, llm: bool) -> App {
+    /// that always says the same; a guest takes the host's `seed`, as in play.
+    fn game(db: Arc<Db>, together: Option<Together>, llm: bool, seed: Option<u64>) -> App {
         let live = Arc::new(Mutex::new(Live::default()));
         let mut model = WorldModel::load(db.clone(), None, live.clone()).unwrap();
         let snap = model.snapshot().unwrap();
         let (tx, rx) = crossbeam_channel::unbounded();
         let llm = llm.then(|| crate::llm::Llm::scripted(db.clone(), Arc::new(|sys: &str, _: &[crate::llm::Msg]| if sys.contains("You are a character") { "Welcome, stranger.".into() } else { "{}".into() })));
         let brain = crate::brain::Brain::start(model, llm.clone(), tx, false);
-        App::new(super::super::Setup { db, brain, events: rx, render: crate::render::cpu::spawn(), snap, live, truecolor: true, size: (100, 34), llm, genesis: false, together, seed: None })
+        App::new(super::super::Setup { db, brain, events: rx, render: crate::render::cpu::spawn(), snap, live, truecolor: true, size: (100, 34), llm, genesis: false, together, seed })
     }
 
     /// Tick both, and take in what each one's brain says.
@@ -1060,7 +1060,10 @@ mod tests {
     fn until(games: &mut [&mut App], what: &str, mut done: impl FnMut(&mut [&mut App]) -> bool) {
         let t0 = Instant::now();
         while !done(games) {
-            assert!(t0.elapsed() < Duration::from_secs(15), "waited too long for {what}");
+            if t0.elapsed() > Duration::from_secs(15) {
+                let logs: Vec<String> = games.iter().map(|g| g.log.iter().rev().take(6).map(|l| l.text.clone()).collect::<Vec<_>>().join(" | ")).collect();
+                panic!("waited too long for {what}; last said: {logs:?}");
+            }
             tick_both(games);
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -1091,7 +1094,7 @@ mod tests {
         setup(&db, spawn);
         let host = Host::start(port, "lime-otter-42".into()).unwrap();
         let addr = format!("127.0.0.1:{}", host.port);
-        let mut h = game(db, Some(Together::Host(Hosting::new(host, path.clone(), "Test Vale".into(), "Hal".into(), false))), llm);
+        let mut h = game(db, Some(Together::Host(Hosting::new(host, path.clone(), "Test Vale".into(), "Hal".into(), false))), llm, None);
 
         // The guest joins on another thread while the host's game runs.
         let joining = std::thread::spawn(move || crate::net::guest::join(&addr, "lime-otter-42", "Bea", "tok-bea", |_, _| {}));
@@ -1105,7 +1108,7 @@ mod tests {
         assert_eq!(j.welcome.you, 1);
         let gdb = Db::from_bytes(&j.world).unwrap();
         crate::net::guest::as_guest(&gdb, &j.welcome).unwrap();
-        let mut g = game(gdb, Some(Together::Guest(Guesting::new(j.link, &j.welcome, j.roster.clone()))), false);
+        let mut g = game(gdb, Some(Together::Guest(Guesting::new(j.link, &j.welcome, j.roster.clone()))), false, Some(j.welcome.seed));
         g.arrive_as_guest(&j.welcome, j.roster);
         assert!(g.is_guest());
         (h, g, path)
@@ -1153,9 +1156,9 @@ mod tests {
         let port = 45000 + (std::process::id() % 1000) as u16 * 7 % 9000;
         let (mut h, mut g, path) = pair("living", port);
         until(&mut [&mut h, &mut g], "the guest to be in", |gs| gs[1].sim.travelers.contains_key(&0));
-        // The same people, looking the same.
+        // The same people, looking the same (once the guest has heard of her).
         let mara = h.sim.cast.npcs[0].def.id;
-        assert_eq!(g.sim.cast.get(mara).map(|n| n.sliders), h.sim.cast.get(mara).map(|n| n.sliders), "Mara looks the same to both");
+        until(&mut [&mut h, &mut g], "Mara to look the same to both", |gs| gs[1].sim.cast.get(mara).map(|n| n.sliders) == gs[0].sim.cast.get(mara).map(|n| n.sliders));
         // Mara walks off on the host: the guest sees her go.
         let to = h.sim.cast.get(mara).unwrap().a.pos + Vec3::new(5.0, 0.0, 0.0);
         until(&mut [&mut h, &mut g], "Mara to move for the guest", |gs| {
@@ -1267,10 +1270,11 @@ mod tests {
         let (mut h, mut g, path) = pair_with("cart", port, false, &place_cart);
         until(&mut [&mut h, &mut g], "the guest to be in", |gs| gs[1].sim.travelers.contains_key(&0));
         let cart = h.snap.instances.iter().find(|p| h.snap.type_of(p.type_id).is_some_and(|t| t.name() == "hand cart")).cloned().expect("the cart");
-        // Bea goes to it and gets in.
+        // Bea goes to it (once the host has her there: where she was, sent
+        // before, can still be on the way) and gets in.
         let by = cart.pos + Vec3::new(1.5, 0.0, 0.0);
         g.sim.player.pos = by;
-        h.sim.travelers.get_mut(&1).unwrap().a.pos = by;
+        until(&mut [&mut h, &mut g], "the host to see the guest at the cart", |gs| (gs[0].sim.travelers[&1].a.pos - by).length() < 0.5);
         g.player_act(crate::sim::Action::Ride { target: crate::sim::Target::Instance(cart.id) });
         until(&mut [&mut h, &mut g], "the guest to sit in the cart", |gs| gs[1].sim.player.aboard.is_some());
         let id = h.sim.travelers[&1].a.aboard.expect("in the cart on the host");

@@ -136,11 +136,12 @@ mod tests {
     #[test]
     fn a_host_is_heard_on_this_machine() {
         let Some(mut l) = Listen::start() else { return };
-        let _b = Beacon::start("Hal", "a bay", 7790).unwrap();
+        // A name no other test hosts as (they may be calling out too).
+        let _b = Beacon::start("Hal of the discovery test", "a bay", 7790).unwrap();
         let t0 = Instant::now();
         let mut found = Vec::new();
         while t0.elapsed() < Duration::from_secs(3) && found.is_empty() {
-            found = l.hosts().into_iter().filter(|f| f.host == "Hal").collect();
+            found = l.hosts().into_iter().filter(|f| f.host == "Hal of the discovery test").collect();
             std::thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(found.len(), 1, "{found:?}");
