@@ -462,7 +462,7 @@ flowchart LR
 | **Measure** a day of life | `pocket sim FILE --hours 24 --seed 5 [--events out.jsonl] [--no-llm] [--save]` |
 | Read a run back / check it replays | `pocket sim --replay out.jsonl --kinds ignited,caught` / `pocket sim FILE --hours 3 --verify` |
 | Hear it | `pocket listen --demo --out DIR`, `pocket listen FILE --species wolf`, `pocket listen FILE --at 0,0,90 --walk --calls` |
-| Measure speed | `pocket bench FILE`, `pocket gpubench FILE --at 0,0,90 [--breakdown] [--ab 32 --shots DIR]`, `pocket selftest` |
+| Measure speed | `pocket bench FILE`, `pocket gpubench FILE --at 0,0,90 [--breakdown] [--ab 32 --shots DIR]`, `pocket shaderbench FILE [--types N]` (shader build, uncached), `pocket selftest` |
 
 `pocket help` lists every flag. All of these work on a private copy unless told to
 save (`--shot` plays the world, so give it a copy).
