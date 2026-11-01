@@ -124,8 +124,10 @@ flowchart LR
   `src/net/wire.rs`, `src/net/rows.rs` and the world's schema, with `PROTOCOL` (bump it
   when a message's meaning changes but not its shape). If they match, release and commit
   may differ and both are told so; if not, the one who is behind is told to update.
-- A guest whose connection is slower than what is sent skips the steady updates
-  (bodies, the world near them, sounds) until it catches up.
+- The guest says which steady update (bodies, the world near them, sounds) it last
+  took in. When the oldest one sent is unconfirmed for 0.6 s, the next ones skip
+  their turn until it catches up, so a slow connection or tunnel never builds a
+  queue that delays what the guest does.
 - Code: `src/net` (wire, host, guest, discovery, ngrok), `src/app/together.rs`,
   `src/sim/travelers.rs` (other players as bodies), `src/sim/mirror.rs` (the world as
   a guest sees it). The design is in [multiplayer-plan.md](multiplayer-plan.md).

@@ -43,6 +43,9 @@ pub enum Up {
     /// On what they ride: the way to go (flat, length up to 1), and where
     /// they look up or down.
     Ride { dir: [f32; 3], pitch: f32 },
+    /// The last `Bodies` (by its `n`) the guest has taken in: the host
+    /// sends the steady updates only while the guest keeps up.
+    Got(u32),
     /// Leaving.
     Bye,
 }
@@ -61,8 +64,9 @@ pub enum Down {
     /// Who else is here now (sent on joining and whenever it changes).
     Roster(Vec<Traveler>),
     /// The others' bodies, about 20 times a second (not the guest's own),
-    /// and the host's game time.
-    Bodies { t: f64, bodies: Vec<(TravelerNo, Body)> },
+    /// and the host's game time; `n` counts them, for the guest to say
+    /// how far it has got (`Up::Got`).
+    Bodies { n: u32, t: f64, bodies: Vec<(TravelerNo, Body)> },
     /// The host moved the guest (pulled out of the ground, carried, put
     /// back): take this place.
     Place(Body),

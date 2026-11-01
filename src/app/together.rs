@@ -24,6 +24,12 @@ const BODY_EVERY: Duration = Duration::from_millis(50);
 /// world near them, sounds) skip a turn: a connection slower than what is
 /// sent catches up rather than falling ever further behind.
 const BACKLOG: usize = 20;
+/// How long the oldest steady update may go unconfirmed by a guest before
+/// the next ones skip their turn. What is waiting on the way (in the
+/// socket, in an ngrok tunnel) can't be counted from here, so the guest
+/// says what has come: what they do is answered within about this much,
+/// however slow the way.
+const LAG: Duration = Duration::from_millis(600);
 /// How far behind what was heard the others are drawn (so there are two
 /// to draw between).
 const BEHIND: Duration = Duration::from_millis(110);
@@ -76,6 +82,17 @@ struct Guest {
     own: Option<(f32, bool, f32, Option<i64>, u8, Option<i64>)>,
     /// How they steer what they sit in or ride, and when they last said.
     controls: Option<(Up, Instant)>,
+    /// The steady updates sent and not yet confirmed (`Up::Got`), oldest
+    /// first, and the next one's number.
+    unheard: VecDeque<(u32, Instant)>,
+    next: u32,
+}
+
+impl Guest {
+    /// Too far behind for the steady updates to go this turn.
+    fn behind(&self) -> bool {
+        self.link.backlog() > BACKLOG || self.unheard.front().is_some_and(|(_, at)| at.elapsed() > LAG)
+    }
 }
 
 pub struct Guesting {
@@ -95,6 +112,9 @@ pub struct Guesting {
     talking: Option<i64>,
     /// How we last said we steer, and when.
     steering: Option<(Up, Instant)>,
+    /// The last `Bodies` taken in, and the last told the host.
+    got: Option<u32>,
+    told_got: Option<u32>,
 }
 
 impl Hosting {
@@ -135,7 +155,7 @@ impl Hosting {
 
 impl Guesting {
     pub fn new(link: Link<Down, Up>, w: &Welcome, roster: Vec<Traveler>) -> Guesting {
-        Guesting { link, you: w.you, host: w.host.clone(), roster, heard: HashMap::new(), last_sent: Instant::now(), look: w.look.clone(), me: w.name.clone(), talking: None, steering: None }
+        Guesting { link, you: w.you, host: w.host.clone(), roster, heard: HashMap::new(), last_sent: Instant::now(), look: w.look.clone(), me: w.name.clone(), talking: None, steering: None, got: None, told_got: None }
     }
 
     /// Do something in the host's world.
@@ -227,6 +247,11 @@ impl App {
                             h.roster_dirty = true;
                         }
                     }
+                    Up::Got(n) => {
+                        while g.unheard.front().is_some_and(|(m, _)| *m <= n) {
+                            g.unheard.pop_front();
+                        }
+                    }
                     Up::Bye => g.link.close(),
                     Up::Act(json) => self.guest_acts(no, &json, &*g),
                     Up::Hello(_) => {}
@@ -289,11 +314,13 @@ impl App {
             let mut all: Vec<(TravelerNo, Body)> = vec![(0, Body::of(&self.sim.player, self.pitch))];
             all.extend(self.sim.travelers.values().map(|t| (t.no, Body::of(&t.a, t.pitch))));
             for (&no, g) in h.guests.iter_mut() {
-                if !g.told_ready || g.link.backlog() > BACKLOG {
+                if !g.told_ready || g.behind() {
                     continue;
                 }
                 let others = all.iter().filter(|(n, _)| *n != no).copied().collect();
-                g.link.send(Down::Bodies { t: self.sim.t, bodies: others });
+                g.link.send(Down::Bodies { n: g.next, t: self.sim.t, bodies: others });
+                g.unheard.push_back((g.next, Instant::now()));
+                g.next = g.next.wrapping_add(1);
                 // The world near them, as it changed.
                 let Some(at) = self.sim.travelers.get(&no).map(|t| t.a.pos) else { continue };
                 let w = self.sim.world_near(&mut g.seen, at, no);
@@ -348,7 +375,7 @@ impl App {
         if h.guests.is_empty() || self.sim.sounds.is_empty() {
             return;
         }
-        for (no, g) in h.guests.iter().filter(|(_, g)| g.told_ready && g.link.backlog() <= BACKLOG) {
+        for (no, g) in h.guests.iter().filter(|(_, g)| g.told_ready && !g.behind()) {
             let Some(at) = self.sim.travelers.get(no).map(|t| t.a.pos) else { continue };
             let near: Vec<wire::Sound> = self.sim.sounds.iter().filter(|c| (c.at - at).length() < 80.0).map(wire_sound).collect();
             if !near.is_empty() {
@@ -408,7 +435,7 @@ impl App {
         if let Some(t) = self.sim.travelers.get_mut(&no) {
             t.wounds = wounds;
         }
-        let g = Guest { name: hello.name.clone(), token, link, ready: Arc::new(AtomicBool::new(false)), told_ready: false, seen: Seen::default(), own: None, controls: None };
+        let g = Guest { name: hello.name.clone(), token, link, ready: Arc::new(AtomicBool::new(false)), told_ready: false, seen: Seen::default(), own: None, controls: None, unheard: VecDeque::new(), next: 0 };
         self.save_guest(no, &g);
         // The copy they get is the world as it is now.
         self.save_player();
@@ -630,7 +657,8 @@ impl App {
                 Down::Roster(r) => {
                     self.take_roster(g, r);
                 }
-                Down::Bodies { t, bodies } => {
+                Down::Bodies { n, t, bodies } => {
+                    g.got = Some(n);
                     // The host's clock: followed gently, jumped to when far off.
                     let d = t - self.sim.t;
                     if d.abs() > 2.0 { self.sim.t = t } else { self.sim.t += d * 0.1 }
@@ -706,6 +734,13 @@ impl App {
             let b = between(q, at);
             b.onto(&mut t.a);
             t.pitch = b.pitch;
+        }
+        // How far we have got, for the host to send no faster than we take in.
+        if g.got != g.told_got {
+            g.told_got = g.got;
+            if let Some(n) = g.got {
+                g.link.send(Up::Got(n));
+            }
         }
         // Who we talk with, for them to face us (at once: before the words).
         if g.talking != self.sim.talking_to {
@@ -1273,6 +1308,36 @@ mod tests {
         assert!(h.log.iter().any(|l| l.text.contains("The bridge gives way under Bea")), "but is told of the bridge, far off");
         g.shutdown();
         h.shutdown();
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_guest_who_falls_behind_is_sent_no_more_than_they_take_in() {
+        let port = 47000 + (std::process::id() % 1000) as u16 * 7 % 9000;
+        let (mut h, mut g, path) = pair("behind", port);
+        until(&mut [&mut h, &mut g], "the guest to be in", |gs| gs[1].sim.travelers.contains_key(&0));
+        let sent = |h: &App| match &h.together {
+            Some(Together::Host(hh)) => hh.guests[&1].next as usize,
+            _ => 0,
+        };
+        // The guest's game stalls for 2 s (40 turns of updates): the host
+        // stops once what it sent goes unconfirmed.
+        let before = sent(&h);
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(2) {
+            h.tick(1.0 / 60.0);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let came = sent(&h) - before;
+        let most = (LAG.as_millis() / BODY_EVERY.as_millis()) as usize + 2;
+        assert!(came > 0 && came <= most, "{came} updates sent while the guest stalled; at most {most}");
+        // Taking in again, it is sent to again.
+        until(&mut [&mut h, &mut g], "updates to flow again", |gs| {
+            let Some(Together::Host(hh)) = &gs[0].together else { return false };
+            hh.guests[&1].unheard.len() <= 3 && hh.guests[&1].next as usize > before + came + 5
+        });
+        h.shutdown();
+        g.shutdown();
         let _ = std::fs::remove_file(&path);
     }
 
