@@ -25,8 +25,13 @@
 // z = nose (0 narrow with a high bridge … 1 broad with a low bridge),
 // aa = muscle (0 slight … 0.4 everyday … 1 a strongman: shoulders, arms,
 // chest, back, thighs, calves), ab = fat (0 lean … 0.3 soft … 1 heavy:
-// belly, hips, seat, thighs, upper arms, breasts). Build (b) is the frame:
-// how broad the bones are.
+// belly, hips, seat, thighs, upper arms, breasts), ac = sleeve hang (0
+// close to the arm … 0.4 a bell widening to the cuff … 1 a deep bag of
+// cloth hanging from the whole forearm), ad = wrap (0 a front in one piece
+// … 1 wrapped across, left over right, its edge banded in the trim, the
+// skirt below falling straight), ae = sash (0 none, 0.3 a belt, 0.6 a
+// broad sash, 1 a wide band up to the ribs tied at the back). Build (b)
+// is the frame: how broad the bones are.
 // Clothes are shells a little outside the skin, so taking one off (its
 // slider to 0) shows what is under it.
 // Its limbs are a rig (meta.body.rig): the engine solves where its joints
@@ -50,7 +55,8 @@ export const meta = { name: "figure", bounds: [0.95, 2.4, 0.95], tags: ["builtin
                   shape: [0, 1], hair: [0, 1], hair_color: [0, 1], hair_style: [0, 1], top_shade: [0, 1], bottom_shade: [0, 1],
                   top_cover: [0, 1, 0.75], sleeves: [0, 1, 0.8], neckline: [0, 1, 0.35], skirt: [0, 1, 0], legs: [0, 1, 1],
                   shoes: [0, 1, 0.5], beard: [0, 1, 0.1], underwear: [0, 1, 1], trim: [0, 1.2], hat: [0, 1, 0],
-                  eyes: [0, 1, 0.1], undertone: [0, 1], eye_shape: [0, 1], nose: [0, 1], muscle: [0, 1], fat: [0, 1] } } };
+                  eyes: [0, 1, 0.1], undertone: [0, 1], eye_shape: [0, 1], nose: [0, 1], muscle: [0, 1], fat: [0, 1],
+                  sleeve_hang: [0, 1, 0], wrap: [0, 1, 0], sash: [0, 1, 0] } } };
 
 export function sdf(x, y, z, k) {
   const h = clamp(k.a, 1.3, 2.0) / 1.75;
@@ -82,6 +88,9 @@ export function sdf(x, y, z, k) {
   const lg = clamp(k.q, 0, 1);
   const sh = clamp(k.r, 0, 1);
   const uw = clamp(k.t, 0, 1);
+  const hg = clamp(k.ac, 0, 1);
+  const wr = clamp(k.ad, 0, 1);
+  const sa = clamp(k.ae, 0, 1);
   const band = tc > 0.04 && tc <= 0.28;
   const hem = tc > 0.28 ? mix(1.17, 0.72, (tc - 0.28) / 0.72) : 1.19;
   // Flesh: how muscled (k.aa) and how fat (k.ab). Muscle swells the
@@ -219,11 +228,14 @@ export function sdf(x, y, z, k) {
   // Up over the shoulders to a hole round the neck (wider as the neckline
   // opens), dipping in front; a high collar rises up the neck.
   let top = length2(ux, uz + 0.01) > (0.05 - 0.008 * fem + 0.01 * mu + 0.008 * fa) * w + 0.036 + 0.03 * nk ? 1.6 : 1.45 + max(0.1 - nk, 0) * 0.8;
+  // Round or scooped, then a V as it plunges; wrapped, always a V,
+  // crossing a little right of the middle.
+  const nv = wr > 0.04 ? max(nk, 0.55) : nk;
+  const nd = 0.02 + nv * 0.22;
+  const nw = 0.06 + 0.1 * nv;
+  const ox = 0.035 * wr;
   if (uz > 0) {
-    // Round or scooped, then a V as it plunges.
-    const nd = 0.02 + nk * 0.22;
-    const nw = 0.06 + 0.1 * nk;
-    top = min(top, nk < 0.55 ? (abs(ux) < nw ? 1.47 - nd * (1 - (ux * ux) / (nw * nw)) : 1.62) : 1.47 - nd + abs(ux) * nd / nw);
+    top = min(top, nv < 0.55 ? (abs(ux) < nw ? 1.47 - nd * (1 - (ux * ux) / (nw * nw)) : 1.62) : 1.47 - nd + abs(ux - ox) * nd / nw);
   }
   if (nk > 0.85) {
     top = 1.34;
@@ -238,6 +250,21 @@ export function sdf(x, y, z, k) {
     cover = min(cover, max(1.19 - uy, uy - 1.33));
   }
   torso = min(torso, max(torso - th * clamp(-cover / 0.012, 0.4, 1), cover));
+  // Wrapped, the outer side lies over the other: its edge runs on down
+  // from the crossing toward the waist, then straight down.
+  if (wr > 0.04 && tc > 0.28 && uz > 0) {
+    const ex = min(ox + (1.47 - nd - uy) * nw / nd, ox + 0.05);
+    torso = min(torso, max(torso - 0.004, max(max(ux - ex, uy - 1.47 + nd), cover)));
+  }
+  // A belt or sash round the waist over what is worn, a broad one tied
+  // in a knot at the back.
+  if (sa > 0.04) {
+    const sb = 0.006 + 0.11 * sa;
+    torso = min(torso, max(torso - th - 0.008, abs(uy - 0.99 - sb) - sb));
+    if (sa > 0.6) {
+      torso = min(torso, roundBox(ux, uy - 0.99 - sb, uz + (0.13 + 0.015 * fa) * w, 0.1 * sa, sb * 0.75, 0.03, 0.012));
+    }
+  }
   // Arms: an upper arm from the shoulder's round (the deltoid) to the
   // elbow, the biceps on the side the elbow folds to; a forearm thick by
   // the elbow, narrowing to the wrist; past it, a hand: a flat palm, four
@@ -290,7 +317,28 @@ export function sdf(x, y, z, k) {
     }
     // How far along the arm, shoulder (0) to wrist (1).
     const t = da0 < db0 ? 0.5 * t1 : 0.5 + 0.5 * t2;
-    arm = min(arm, max(arm - th, sl > 0 ? max(t - sl, sl0 - t) : 9));
+    // A wide sleeve: a bell flaring from the elbow to the cuff, and wider
+    // still a bag of cloth hanging from the arm as far as the cuff, falling
+    // the way the arm lets it (down and behind when the arm hangs straight,
+    // slipping back toward the shoulder as the arm is raised).
+    const bell = sl > 0.5 ? 0.075 * min(hg * 2.5, 1) * clamp((t - 0.5) / (sl - 0.5), 0, 1) : 0;
+    arm = min(arm, max(arm - th - bell, sl > 0 ? max(t - sl, sl0 - t) : 9));
+    if (hg > 0.4 && sl > 0.6 && min(da0, db0) < 0.55) {
+      const C = E + fa2 * (sl * 2 - 1);
+      const A0 = S + ua * 0.5;
+      let ad = C - A0;
+      ad = ad / max(length3(ad.x, ad.y, ad.z), 0.001);
+      const dn = vec3(0, -1, 0) + ad * ad.y;
+      const gv = length3(dn.x, dn.y, dn.z);
+      const bk = (fw.x * ad.x + fw.y * ad.y + fw.z * ad.z) * ad - fw;
+      let dir = dn + bk * 0.3;
+      dir = dir / max(length3(dir.x, dir.y, dir.z), 0.001);
+      const dd = 0.4 * smoothstep(0.4, 1, hg) * clamp(1 - ad.y * 1.5, 0.15, 1);
+      const Cd = C + vec3(0, -dd * 0.6 * (1 - gv), 0);
+      const B1 = Cd + dir * (dd * mix(0.55, 1, gv));
+      const B0 = A0 + dir * (dd * mix(0.55, 1, gv));
+      arm = min(arm, min(min(triangle(px, py, pz, A0.x, A0.y, A0.z, C.x, C.y, C.z, Cd.x, Cd.y, Cd.z, 0.02), triangle(px, py, pz, A0.x, A0.y, A0.z, Cd.x, Cd.y, Cd.z, B1.x, B1.y, B1.z, 0.02)), triangle(px, py, pz, A0.x, A0.y, A0.z, B1.x, B1.y, B1.z, B0.x, B0.y, B0.z, 0.02)));
+    }
     const hx = Hd.x;
     const hy = Hd.y;
     const hz = Hd.z;
@@ -404,7 +452,7 @@ export function sdf(x, y, z, k) {
     const K0 = joint(16) - sw;
     const K1 = joint(17) + sw;
     const rr = rT + 0.022;
-    const fl = rr + 0.02 + 0.13 * min(drop, 0.8);
+    const fl = rr + 0.02 + 0.13 * min(drop, 0.8) * (1 - 0.6 * wr);
     const lap = min(triangle(px, py, pz, H0.x, H0.y, H0.z, H1.x, H1.y, H1.z, K1.x, K1.y, K1.z, rr), triangle(px, py, pz, H0.x, H0.y, H0.z, K1.x, K1.y, K1.z, K0.x, K0.y, K0.z, rr));
     const hang = min(min(cone(px, py, pz, K0.x, K0.y, K0.z, K0.x, 0.03, K0.z, rr, fl), cone(px, py, pz, K1.x, K1.y, K1.z, K1.x, 0.03, K1.z, rr, fl)), min(triangle(px, py, pz, K0.x, K0.y, K0.z, K1.x, K1.y, K1.z, K1.x, 0.03, K1.z, rr), triangle(px, py, pz, K0.x, K0.y, K0.z, K1.x, 0.03, K1.z, K0.x, 0.03, K0.z, rr)) - (fl - rr) * 0.8 * clamp((min(K0.y, K1.y) - py) / 0.5, 0, 1));
     const seat = ellipsoid(px - P.x, py - P.y + 0.02, pz - P.z + 0.01, hw + 0.015, 0.16, (0.115 + 0.02 * fa) * w + 0.012);
@@ -596,7 +644,15 @@ export function color(x, y, z, k) {
   const sh = clamp(k.r, 0, 1);
   const uw = clamp(k.t, 0, 1);
   const nk = clamp(k.o, 0, 1);
+  const hg = clamp(k.ac, 0, 1);
+  const wr = clamp(k.ad, 0, 1);
+  const sa = clamp(k.ae, 0, 1);
   const band = tc > 0.04 && tc <= 0.28;
+  // The neckline, as sdf() cuts it.
+  const nv = wr > 0.04 ? max(nk, 0.55) : nk;
+  const nd = 0.02 + nv * 0.22;
+  const nw = 0.06 + 0.1 * nv;
+  const ox = 0.035 * wr;
   const hem = tc > 0.28 ? mix(1.17, 0.72, (tc - 0.28) / 0.72) : 1.19;
   const topp = topc;
   // The head.
@@ -759,6 +815,47 @@ export function color(x, y, z, k) {
     }
     return face;
   }
+  const lx = (0.09 + 0.012 * fem) * w;
+  const ribw = (0.15 - 0.025 * fem + 0.012 * mu + 0.02 * fa) * w;
+  const hw = (0.15 + 0.03 * fem + 0.03 * fa) * w;
+  const outS = ribw + 0.012 * mu * w - 0.15;
+  const outH = max(outS, hw + 0.012 * mu * w - 0.15);
+  // A wide sleeve's bell and bag, as sdf() draws them.
+  const slv = tc > 0.28 ? 0.04 + clamp(k.n, 0, 1) * 0.92 : 0;
+  if (hg > 0.04 && slv > 0.5) {
+    for (let i = 0; i < 2; i++) {
+      const side = i * 2 - 1;
+      const S = joint(6 + i) + rt * (side * outS);
+      const E = joint(8 + i) + rt * (side * outH);
+      const W = joint(10 + i) + rt * (side * outH);
+      const fa2 = W - E;
+      const fq = p - E;
+      const t2 = clamp((fq.x * fa2.x + fq.y * fa2.y + fq.z * fa2.z) / max(fa2.x * fa2.x + fa2.y * fa2.y + fa2.z * fa2.z, 0.0001), 0, 1);
+      const bell = 0.075 * min(hg * 2.5, 1) * clamp((0.5 * t2) / (slv - 0.5), 0, 1);
+      if (0.5 + 0.5 * t2 < slv && length3(fq.x - fa2.x * t2, fq.y - fa2.y * t2, fq.z - fa2.z * t2) < 0.05 * w + bell + 0.012) {
+        return topp;
+      }
+      if (hg > 0.4 && slv > 0.6) {
+        const C = E + fa2 * (slv * 2 - 1);
+        const A0 = S + (E - S) * 0.5;
+        let ad = C - A0;
+        ad = ad / max(length3(ad.x, ad.y, ad.z), 0.001);
+        const dn = vec3(0, -1, 0) + ad * ad.y;
+        const gv = length3(dn.x, dn.y, dn.z);
+        const bk = (fw.x * ad.x + fw.y * ad.y + fw.z * ad.z) * ad - fw;
+        let dir = dn + bk * 0.3;
+        dir = dir / max(length3(dir.x, dir.y, dir.z), 0.001);
+        const dd = 0.4 * smoothstep(0.4, 1, hg) * clamp(1 - ad.y * 1.5, 0.15, 1);
+        const Cd = C + vec3(0, -dd * 0.6 * (1 - gv), 0);
+        const B1 = Cd + dir * (dd * mix(0.55, 1, gv));
+        const B0 = A0 + dir * (dd * mix(0.55, 1, gv));
+        const bag = min(min(triangle(px, py, pz, A0.x, A0.y, A0.z, C.x, C.y, C.z, Cd.x, Cd.y, Cd.z, 0.02), triangle(px, py, pz, A0.x, A0.y, A0.z, Cd.x, Cd.y, Cd.z, B1.x, B1.y, B1.z, 0.02)), triangle(px, py, pz, A0.x, A0.y, A0.z, B1.x, B1.y, B1.z, B0.x, B0.y, B0.z, 0.02));
+        if (bag < 0.006) {
+          return topp;
+        }
+      }
+    }
+  }
   // A skirt or a tunic's tail, as sdf() hangs it.
   const tun = tc > 0.9 ? (0.86 - hem) : 0;
   const drop = max(sk > 0.04 ? 0.12 + sk * 0.86 : 0, tun);
@@ -777,7 +874,7 @@ export function color(x, y, z, k) {
     const K0 = joint(16) - sw;
     const K1 = joint(17) + sw;
     const rr = RT + 0.022;
-    const fl = rr + 0.02 + 0.13 * min(drop, 0.8);
+    const fl = rr + 0.02 + 0.13 * min(drop, 0.8) * (1 - 0.6 * wr);
     const lap = min(triangle(px, py, pz, H0.x, H0.y, H0.z, H1.x, H1.y, H1.z, K1.x, K1.y, K1.z, rr), triangle(px, py, pz, H0.x, H0.y, H0.z, K1.x, K1.y, K1.z, K0.x, K0.y, K0.z, rr));
     const hang = min(min(cone(px, py, pz, K0.x, K0.y, K0.z, K0.x, 0.03, K0.z, rr, fl), cone(px, py, pz, K1.x, K1.y, K1.z, K1.x, 0.03, K1.z, rr, fl)), min(triangle(px, py, pz, K0.x, K0.y, K0.z, K1.x, K1.y, K1.z, K1.x, 0.03, K1.z, rr), triangle(px, py, pz, K0.x, K0.y, K0.z, K1.x, 0.03, K1.z, K0.x, 0.03, K0.z, rr)) - (fl - rr) * 0.8 * clamp((min(K0.y, K1.y) - py) / 0.5, 0, 1));
     const seat = ellipsoid(px - P.x, py - P.y + 0.02, pz - P.z + 0.01, HW + 0.015, 0.16, (0.115 + 0.02 * fa) * w + 0.012);
@@ -790,18 +887,17 @@ export function color(x, y, z, k) {
     const cl = max(0.13 + sqrt(tl2) * clamp(st, 0, 1) + max(Km.y - py, 0) * clamp((st - 0.75) * 4, 0, 1), P.y + 0.13 - py);
     sd = max(sd, max(cl - drop, py - P.y - 0.14));
     if (sd < 0.02) {
+      if (sa > 0.04 && uy > 0.985 && uy < 1.0 + 0.22 * sa) {
+        return trimc;
+      }
       const c = sk > 0.04 && sk * 0.86 + 0.12 >= tun ? botc : topp;
-      return cl > drop - 0.02 ? mix(c, trimc, 0.5) : c;
+      const edge = wr > 0.04 && uz > 0 && ux < ox + 0.05 && ux > ox + 0.05 - 0.008 - 0.022 * wr;
+      return cl > drop - 0.02 || edge ? mix(c, trimc, 0.5) : c;
     }
   }
   // Which part the point is on: the nearest of the legs, the arms (a hand
   // past the wrist) and the torso, each measured round its bones as sdf()
   // draws it, so a hand by the hip never colours the trousers.
-  const lx = (0.09 + 0.012 * fem) * w;
-  const ribw = (0.15 - 0.025 * fem + 0.012 * mu + 0.02 * fa) * w;
-  const hw = (0.15 + 0.03 * fem + 0.03 * fa) * w;
-  const outS = ribw + 0.012 * mu * w - 0.15;
-  const outH = max(outS, hw + 0.012 * mu * w - 0.15);
   let armd = 9;
   let armt = 0;
   let legd = 9;
@@ -904,17 +1000,20 @@ export function color(x, y, z, k) {
   // opens), dipping in front; a high collar rises up the neck.
   let top = length2(ux, uz + 0.01) > (0.05 - 0.008 * fem + 0.01 * mu + 0.008 * fa) * w + 0.036 + 0.03 * nk ? 1.6 : 1.45 + max(0.1 - nk, 0) * 0.8;
   if (uz > 0) {
-    // Round or scooped, then a V as it plunges.
-    const nd = 0.02 + nk * 0.22;
-    const nw = 0.06 + 0.1 * nk;
-    top = min(top, nk < 0.55 ? (abs(ux) < nw ? 1.47 - nd * (1 - (ux * ux) / (nw * nw)) : 1.62) : 1.47 - nd + abs(ux) * nd / nw);
+    top = min(top, nv < 0.55 ? (abs(ux) < nw ? 1.47 - nd * (1 - (ux * ux) / (nw * nw)) : 1.62) : 1.47 - nd + abs(ux - ox) * nd / nw);
   }
   if (nk > 0.85 || band) {
     top = 1.34;
   }
+  if (sa > 0.04 && uy > 0.985 && uy < 1.0 + 0.22 * sa) {
+    return trimc;
+  }
   if (tc > 0.04 && uy > hem && uy < top) {
-    if (uy > top - 0.018) {
-      return mix(topp, trimc, 0.5);
+    // Wrapped, a band in the trim round the neck and down the outer edge.
+    const bw = 0.018 + 0.022 * wr;
+    const ex = min(ox + (1.47 - nd - uy) * nw / nd, ox + 0.05);
+    if (uy > top - bw || (wr > 0.04 && uz > 0 && uy < 1.47 - nd && ux < ex && ux > ex - bw)) {
+      return wr > 0.04 ? trimc : mix(topp, trimc, 0.5);
     }
     return topp;
   }

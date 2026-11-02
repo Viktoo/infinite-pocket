@@ -1,6 +1,6 @@
 //! The clothes a body draws itself: look sliders that say how far a top,
-//! a skirt, trousers, shoes, a hat or underwear cover (a person's top_cover,
-//! skirt, legs, shoes, hat, underwear). They come off and go back on by
+//! a sash, a skirt, trousers, shoes, a hat or underwear cover (a person's
+//! top_cover, sash, skirt, legs, shoes, hat, underwear). They come off and go back on by
 //! name, like a worn layer, and what came off is remembered with the person
 //! (as `was_<slider>` in their look) so it can be put back as it was.
 
@@ -11,8 +11,9 @@ use crate::world::species::LookMap;
 use serde_json::json;
 
 /// Outermost first: what comes off when nothing is named.
-const GARMENTS: [(&str, &[&str]); 6] = [
+const GARMENTS: [(&str, &[&str]); 7] = [
     ("hat", &["hat", "cap", "kerchief", "headscarf", "scarf", "bonnet", "hood", "turban", "beret", "headdress"]),
+    ("sash", &["sash", "belt", "obi", "girdle", "cummerbund", "cincture", "clothes"]),
     ("top_cover", &["shirt", "top", "blouse", "tunic", "bodice", "vest", "tank", "jersey", "sweater", "smock", "chemise", "jacket", "dress", "gown", "robe", "kimono", "clothes"]),
     ("skirt", &["skirt", "dress", "gown", "robe", "kilt", "sarong", "petticoat", "kimono", "clothes"]),
     ("legs", &["trousers", "pants", "breeches", "shorts", "hose", "leggings", "jeans", "clothes"]),
@@ -104,6 +105,18 @@ pub fn guess(p: &crate::world::Persona) -> LookMap {
     }
     if has(&["shorts"]) {
         g.insert("legs".into(), 0.25);
+    }
+    if has(&["kimono", "yukata", "hanfu", "bathrobe", "haori", "kataginu"]) || says("dressing gown") || says("wrap dress") {
+        g.insert("wrap".into(), 1.0);
+    }
+    if has(&["kimono", "furisode", "hanfu"]) {
+        g.insert("sleeve_hang".into(), 0.9);
+    } else if has(&["robe", "robes", "cassock", "habit", "gown"]) {
+        g.insert("sleeve_hang".into(), 0.35);
+    }
+    let sash = if has(&["obi", "cummerbund"]) { Some(0.9) } else if has(&["sash", "girdle", "cincture"]) { Some(0.55) } else if has(&["belt", "belted"]) { Some(0.3) } else { None };
+    if let Some(v) = sash {
+        g.insert("sash".into(), v);
     }
     if has(&["shirtless", "topless"]) || says("bare-chested") || says("bare chested") {
         g.insert("top_cover".into(), 0.0);
@@ -414,6 +427,7 @@ mod tests {
         assert_eq!(named("her red dress"), vec!["top_cover", "skirt"]);
         assert_eq!(named("the straw hat"), vec!["hat"]);
         assert!(named("a lantern").is_empty());
-        assert_eq!(named("clothes"), vec!["top_cover", "skirt", "legs"]);
+        assert_eq!(named("clothes"), vec!["sash", "top_cover", "skirt", "legs"]);
+        assert_eq!(named("her obi"), vec!["sash"]);
     }
 }
