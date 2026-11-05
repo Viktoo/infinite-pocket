@@ -118,6 +118,16 @@ impl Sim {
         if let Some(h) = &d.habit {
             self.take_up_habit(cid, h);
         }
+        if let Some(j) = d.join.as_deref() {
+            self.decision_join(cid, j);
+        }
+        if let Some(p) = &d.plan {
+            if let Some(id) = self.start_plan(cid, p) {
+                if self.plans.get(id).is_some_and(|x| !x.tasks.is_empty()) {
+                    self.claim_first(cid, id);
+                }
+            }
+        }
         if let Some(Value::Array(v)) = &d.feel {
             for f in v.iter().take(4) {
                 self.feel_from(cid, f);

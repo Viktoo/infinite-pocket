@@ -1257,7 +1257,7 @@ impl Sim {
             }
         }
         // Night: home and to bed.
-        let up = night && (self.grudge_near(cid).is_some() || self.habit_due(cid));
+        let up = night && (self.grudge_near(cid).is_some() || self.habit_due(cid) || self.plan_due(cid));
         let Some(n) = self.cast.get_mut(cid) else { return };
         let to_bed = n.a.spot.as_ref().is_some_and(|s| s.sleep);
         if night && !n.a.asleep && !to_bed && n.a.task.is_none() && n.mission.is_none() && !n.plan.iter().any(|a| matches!(a, Action::Sleep)) && !self.social.busy(ActorId::Npc(cid)) && n.species.want.is_empty() && !n.species.hostile && !up {
@@ -1637,7 +1637,7 @@ impl Sim {
         let mut best: Option<(f32, Target, Vec3)> = None;
         for id in self.things.near(p, range) {
             let Some(t) = self.things.get(id) else { continue };
-            if t.held() || t.anchored || t.mass() > 3.0 || t.props[P_EDIBLE] > 0.0 || self.vocab.harm(&t.props) > 0.0 || near_a_home(t.pos) {
+            if t.held() || t.anchored || t.mass() > 3.0 || t.props[P_EDIBLE] > 0.0 || self.vocab.harm(&t.props) > 0.0 || near_a_home(t.pos) || t.origin.owner.is_some() {
                 continue;
             }
             let d = (t.pos - p).length();
@@ -1858,6 +1858,7 @@ impl Sim {
         let twist = format!("{twist}{}", self.body_line(cid).map(|l| format!("\nOn your own body: {l}.")).unwrap_or_default());
         let twist = format!("{twist}{}", self.goals_line(cid).map(|l| format!("\nYour goals: {l}.")).unwrap_or_default());
         let twist = format!("{twist}{}", self.beliefs_line(cid).map(|l| format!("\nWhat you believe: {l}.")).unwrap_or_default());
+        let twist = format!("{twist}{}", self.plans_line(cid).map(|l| format!("\nWhat you know is afoot: {l}.")).unwrap_or_default());
         let twist = format!("{twist}{}", self.culture_line(cid).map(|l| format!("\n{l}")).unwrap_or_default());
         let twist = format!("{twist}{}", self.skills_line(cid).map(|l| format!("\nWhat you know how to do: {l}.")).unwrap_or_default());
         let twist = format!("{twist}{}", self.goals_done_line(cid).map(|l| format!("\nLately: {l}.")).unwrap_or_default());

@@ -42,6 +42,8 @@ pub enum Want {
     Over { incident: u32 },
     /// How the owner feels about someone reaches a level.
     Affection { with: ActorId, at_least: f32 },
+    /// Their part of something many are doing (see `plans`).
+    Task { plan: u64, task: usize },
     /// Anything else, in words: the owner's planner judges it at its deadline.
     Words { text: String },
 }
@@ -63,6 +65,7 @@ pub enum Source {
     Promise,
     Incident,
     Plan,
+    Joined,
 }
 
 /// A goal that comes round again: an hour of the day, kept or missed.
@@ -338,6 +341,7 @@ impl Sim {
             }
             Want::Over { incident } => self.incidents.get(*incident).is_none_or(|i| i.ended.is_some()).then_some(true),
             Want::Affection { with, at_least } => (self.social.affection(me, *with) >= *at_least).then_some(true),
+            Want::Task { plan, task } => self.task_state(g.owner, *plan, *task),
             Want::Words { .. } => None,
         }
     }
@@ -420,6 +424,9 @@ impl Sim {
         g.closed = Some(t);
         g.judging = None;
         let g = g.clone();
+        if let (true, Want::Task { plan, task }) = (done, &g.want) {
+            self.task_done_by(g.owner, *plan, *task);
+        }
         let me = ActorId::Npc(g.owner);
         let name = self.actor_name(me);
         let at = self.actor(me).map(|a| a.pos);
@@ -451,7 +458,7 @@ impl Sim {
     /// A planner's answer about a goal in words that came due.
     pub fn goal_judged(&mut self, cid: i64, kept: bool) {
         let t = self.t;
-        let asked = |g: &Goal| g.judging.is_some_and(|u| t <= u + 1.0) || (matches!(g.want, Want::Words { .. }) && g.every.is_none() && g.tried > 0.0 && t - g.tried < JUDGE_SECS);
+        let asked = |g: &Goal| g.judging.is_some_and(|u| t <= u + 1.0) || (matches!(g.want, Want::Words { .. } | Want::Task { .. }) && g.every.is_none() && g.tried > 0.0 && t - g.tried < JUDGE_SECS);
         let Some(id) = self.goals.list.iter().find(|g| g.owner == cid && g.open() && asked(g)).map(|g| g.id) else { return };
         self.close_goal(id, kept, if kept { "" } else { "it wasn't done" });
     }
@@ -510,7 +517,7 @@ impl Sim {
     /// The open goal in words they have gone longest without acting on.
     pub fn goal_to_try(&mut self, cid: i64, gap: f64) -> Option<String> {
         let t = self.t;
-        let g = self.goals.list.iter_mut().filter(|g| g.owner == cid && g.open() && g.every.is_none() && matches!(g.want, Want::Words { .. }) && t - g.tried > gap).max_by(|a, b| a.priority.total_cmp(&b.priority).then(b.tried.total_cmp(&a.tried)))?;
+        let g = self.goals.list.iter_mut().filter(|g| g.owner == cid && g.open() && g.every.is_none() && matches!(g.want, Want::Words { .. } | Want::Task { .. }) && t - g.tried > gap).max_by(|a, b| a.priority.total_cmp(&b.priority).then(b.tried.total_cmp(&a.tried)))?;
         g.tried = t;
         Some(g.text.clone())
     }

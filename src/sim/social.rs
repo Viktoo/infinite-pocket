@@ -198,6 +198,8 @@ pub struct Social {
     pub dirty: bool,
     /// When each asked another to do something together (asker, asked).
     pub asked_at: HashMap<(i64, i64), f64>,
+    /// Where a heavy thing is wanted, when two come to carry it (see `plans`).
+    pub carry_to: HashMap<ThingId, Vec3>,
 }
 
 fn key(a: ActorId, b: ActorId) -> (i64, i64) {
@@ -429,15 +431,22 @@ impl Sim {
             Activity::Catch => p.thing.map(|ball| JointKind::Catch { ball }),
             Activity::Carry => p.thing.map(|thing| {
                 let lead = self.actor(p.from).cloned();
-                let dest = lead.map(|a| a.pos + a.forward() * 15.0).unwrap_or_default();
+                let dest = self.social.carry_to.get(&thing).copied().or(lead.map(|a| a.pos + a.forward() * 15.0)).unwrap_or_default();
                 JointKind::Carry { thing, dest }
             }),
             Activity::Gesture(k) => Some(JointKind::Gesture(k)),
             Activity::Dance => Some(JointKind::Dance),
             Activity::Walk => Some(JointKind::Walk),
             Activity::Other(text) => {
-                // Free-form: the one asked goes along with the asker.
-                if let ActorId::Npc(c) = who {
+                // Free-form, with someone to work out how: something the two
+                // now mean to do together.
+                if let (true, ActorId::Npc(asker), ActorId::Npc(c)) = (self.has_llm, p.from, who) {
+                    let plan = serde_json::json!({ "what": text, "tasks": [{ "text": text, "kind": "words", "role": "" }] });
+                    if let Some(id) = self.start_plan(asker, &plan) {
+                        self.claim(asker, id, 0);
+                        self.claim(c, id, 0);
+                    }
+                } else if let ActorId::Npc(c) = who {
                     self.plan(who, vec![Action::Follow { target: Target::Actor(p.from), secs: Some(60.0) }], &text, false);
                     self.set_goal(c, &text);
                 }
@@ -1111,6 +1120,7 @@ impl Sim {
         for (x, y) in [(a, b), (b, a)] {
             self.pass_belief(x, y);
             self.pass_idea(x, y);
+            self.tell_plan(x, y);
         }
         self.social.bond(ActorId::Npc(a), ActorId::Npc(b), 0.03, t);
         self.event("chatted", Some(ActorId::Npc(a)), Some(ActorId::Npc(b).key()), format!("{an} and {bn} talked"), Some(pa), json!({}));

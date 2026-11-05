@@ -24,6 +24,7 @@ pub mod env;
 pub mod exposure;
 pub mod fear;
 pub mod ideas;
+pub mod plans;
 pub mod thoughts;
 pub mod reflect;
 pub mod feeling;
@@ -432,6 +433,7 @@ pub struct Sim {
     /// What each holds true (see `beliefs`).
     pub beliefs: beliefs::Beliefs,
     pub ideas: ideas::Ideas,
+    pub plans: plans::Plans,
     /// Questions out to the LLM, by what they are for.
     pub thoughts: std::collections::BTreeMap<u64, thoughts::Thought>,
     pub thought_next: u64,
@@ -537,6 +539,7 @@ impl Sim {
             goals: goals::Goals::default(),
             beliefs: beliefs::Beliefs::default(),
             ideas: ideas::Ideas::default(),
+            plans: plans::Plans::default(),
             thoughts: Default::default(),
             thought_next: 0,
             watch: Arc::new(Vec::new()),
@@ -1063,6 +1066,7 @@ impl Sim {
             self.breathe(1.0);
             self.step_fear();
             self.step_found_bodies();
+            self.step_plans();
             self.step_goals(1.0);
             self.step_reflection();
             self.step_courting();

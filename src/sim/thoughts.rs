@@ -11,6 +11,7 @@ use serde_json::Value;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Thought {
     Culture { at: [f32; 2] },
+    Plan { plan: u64 },
 }
 
 impl Sim {
@@ -28,11 +29,15 @@ impl Sim {
             Ok(v) => v,
             Err(e) => {
                 crate::log::error(format!("a thought failed: {e}"));
+                if let Thought::Plan { plan } = what {
+                    self.lapse(plan, "nobody could say how");
+                }
                 return;
             }
         };
         match what {
             Thought::Culture { at } => self.on_culture(at, &v),
+            Thought::Plan { plan } => self.on_plan_written(plan, &v),
         }
     }
 }

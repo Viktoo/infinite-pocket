@@ -948,7 +948,7 @@ impl Sim {
                     return fail(format!("{} is holding the {}", self.actor_name(h), r.name));
                 }
                 // The other end of something heavy.
-                if mass > strength * 2.0 {
+                if mass > strength * 4.0 {
                     return fail(format!("the {} is too heavy even for two ({mass:.0} kg)", r.name));
                 }
                 if let Some(t) = self.things.get_mut(id) {
@@ -968,7 +968,8 @@ impl Sim {
             }
             _ => {}
         }
-        if mass > strength * 2.0 {
+        // Two take more than twice one's load: a body is carried by two.
+        if mass > strength * 4.0 {
             return fail(format!("the {} is far too heavy ({mass:.0} kg)", r.name));
         }
         if let Some(t) = self.things.get_mut(id) {

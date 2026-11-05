@@ -17,6 +17,7 @@
 //! LLM at all, this is the brain.
 
 use super::actions::Action;
+use super::goals::Want;
 use super::npc::{Aim, CounterPlan, template_line};
 use super::props::*;
 use super::things::ThingId;
@@ -153,6 +154,8 @@ pub enum Verb {
     Dash(Vec3),
     /// The next step toward a goal.
     Goal { id: u64, steps: Vec<Action>, what: String },
+    /// Take on part of what others are doing.
+    Join { plan: u64, task: usize },
     /// Get out of the weather (`from`) to somewhere (`place`: home, indoors, under a tree).
     Shelter { to: Target, place: String, from: String },
     /// Under a roof: stay there until it passes.
@@ -454,6 +457,13 @@ impl Sim {
             add(Verb::Goal { id, steps, what: what.clone() }, 0.6 + priority * 0.6 - dist / 60.0, what);
         }
 
+        // What others are about that they could take part in.
+        if sapient {
+            for (plan, task, score, label) in self.plan_offers(cid) {
+                out.push(Affordance { verb: Verb::Join { plan, task }, score, label: format!("help with {label}") });
+            }
+        }
+
         // Nothing better: wander (and, bored enough, get restless).
         let r = self.cast.get_mut(cid).map(|n| n.rand()).unwrap_or(0.0);
         let wander = self.worth(cid, Kind::Wander, 1.0, -0.1 * r).unwrap_or(0.15);
@@ -468,7 +478,7 @@ impl Sim {
     /// For each open goal the world can act on, the next step and how far
     /// it is: (goal, steps, words, priority, distance).
     fn goal_steps(&mut self, cid: i64) -> Vec<(u64, Vec<Action>, String, f32, f32)> {
-        use super::goals::{Want, fits};
+        use super::goals::fits;
         let me = ActorId::Npc(cid);
         let Some(pos) = self.actor(me).map(|a| a.pos) else { return Vec::new() };
         let held = self.actor(me).and_then(|a| a.held);
@@ -476,6 +486,13 @@ impl Sim {
         let mut out = Vec::new();
         let (hour, day) = (self.hour(), (self.t / crate::render::sky::DAY_SECONDS).floor());
         for (id, want, text, priority, every) in goals {
+            // Their part in something many are doing.
+            if let Want::Task { plan, task } = want {
+                if let Some((steps, urgency, dist)) = self.task_steps(cid, id, plan, task) {
+                    out.push((id, steps, text, urgency, dist));
+                }
+                continue;
+            }
             // A habit: its hour, not yet kept today: go there and stay a while.
             if let Some(e) = every {
                 if e.open_at(hour) && e.done_day != day {
@@ -659,6 +676,10 @@ impl Sim {
         };
         match verb {
             Verb::Flee { from, at } => self.flee(cid, from, at),
+            Verb::Join { plan, task } => {
+                self.claim(cid, plan, task);
+                self.think_again(cid, 0.1);
+            }
             Verb::Confront(who) => {
                 self.confront(cid, who);
                 self.think_again(cid, 0.5);
@@ -940,6 +961,9 @@ impl Sim {
             Verb::Goal { id, steps, what } => {
                 if let Some(g) = self.goals.list.iter_mut().find(|g| g.id == id && id != 0) {
                     g.progress = g.progress.max(0.1);
+                }
+                if let Some(Want::Task { plan, task }) = self.goals.list.iter().find(|g| g.id == id && id != 0).map(|g| g.want.clone()) {
+                    self.task_begun(cid, plan, task);
                 }
                 self.plan(me, steps, &what, false);
                 self.set_doing(cid, &what);

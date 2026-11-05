@@ -30,6 +30,9 @@ pub struct Origin {
     /// The being whose body this is (it died; see `remains`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remains: Option<i64>,
+    /// Whose it is, by actor code (see `claims`); nobody's, if none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<i64>,
 }
 
 /// One change to what a thing is (cut, reshaped), and by whom.
@@ -246,7 +249,7 @@ impl Thing {
 
     /// Holdable by one person / by two together.
     pub fn liftable(&self, holders: usize) -> bool {
-        (!self.anchored || self.shape.stuck) && self.mass() <= STRENGTH * holders as f32
+        (!self.anchored || self.shape.stuck) && self.mass() <= STRENGTH * if holders > 1 { holders as f32 * 2.0 } else { 1.0 }
     }
 
     /// Its tilt after the yaw (upright: identity).

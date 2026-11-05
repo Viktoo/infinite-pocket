@@ -318,3 +318,137 @@ fn ideas_spread_differ_between_places_and_fade() {
     let s2 = session(&w, 90, None);
     assert!(s2.sim.skills_line(ada).unwrap().contains("carpentry"));
 }
+
+/// Nobody's words but a script's say any of this: the engine has no idea what
+/// it is. Someone means to do something at the pavilion with everyone: chairs
+/// are fetched from the barn and set out in rows, people come at the hour,
+/// and what was to be done there is done by those it was asked of. Word
+/// travelled by talk; those who dislike them stay away.
+#[test]
+fn a_whole_village_sets_out_chairs_and_gathers() {
+    let w = world_with("gather", 91, bare());
+    let p = flat_spot(&w, 30.0);
+    let hall = add_type(&w, &fixture("sims/hut.js").replacen("name: \"wooden hut\"", "name: \"pavilion\"", 1));
+    let chair = add_type(&w, &fixture("sims/ball.js").replacen("name: \"leather ball\"", "name: \"chair\"", 1).replacen("bounce: 0.8", "bounce: 0.1", 1).replacen("\"ball\"", "\"seat\"", 1));
+    let at = p + Vec3::new(20.0, 0.0, 0.0);
+    place(&w, hall, at, 0.0);
+    for i in 0..8 {
+        place(&w, chair, p + Vec3::new(-14.0, 0.0, i as f32 * 1.5), 0.0);
+    }
+    let names = ["Ada", "Ben", "Cal", "Dot", "Eli", "Fay", "Gus", "Hal", "Ivy"];
+    let ids: Vec<i64> = names.iter().enumerate().map(|(i, n)| add_char(&w, n, "friendly and warm", &["Ada: dear friend", "Ben: dear friend"], p + Vec3::new((i % 3) as f32 * 3.0, 0.0, (i / 3) as f32 * 3.0))).collect();
+    let sour = add_char(&w, "Zed", "sour", &["Ada: enemy, hate", "Ben: enemy, hate"], p + Vec3::new(-3.0, 0.0, -3.0));
+    let llm = thinks(&w, |user| {
+        (user.contains("\"event\": \"reflect\"") && user.contains("\"character\": \"Ada\"")).then(|| r#"{"goal": "", "steps": [], "plan": {"what": "say our words before everyone", "why": "Ben and I have chosen each other", "place": "pavilion", "when_hours": 6, "idea": "two who choose each other say so before everyone", "tasks": [
+            {"text": "set out chairs", "kind": "count", "what": "chair", "n": 8, "layout": "rows"},
+            {"text": "come to the pavilion", "kind": "gather", "role": "everyone", "after": [0], "layout": "rows"},
+            {"text": "say the words", "kind": "act", "role": "Ada", "after": [1], "steps": [{"do": "say", "text": "Before all of you, I choose Ben."}]},
+            {"text": "answer", "kind": "act", "role": "Ben", "after": [2], "steps": [{"do": "say", "text": "And I, Ada."}]},
+            {"text": "cheer", "kind": "act", "role": "everyone", "after": [3], "steps": [{"do": "gesture", "kind": "cheer"}]}
+        ]}}"#.to_string())
+    });
+    let mut s = session(&w, 91, Some(llm));
+    s.sim.player.pos = p + Vec3::new(0.0, 0.0, 40.0);
+    let day = crate::render::sky::DAY_SECONDS;
+    s.sim.t = day * 1.33;
+    let all = record(&mut s);
+    assert!(run_until(&mut s, 700.0, |s| s.sim.plans.list.iter().any(|p| !p.tasks.is_empty())), "Ada set it going");
+    assert!(run_until(&mut s, (day * 0.5) as f32, |s| !of(&all, "plan_done").is_empty() || s.sim.plans.list.iter().all(|p| !p.open())), "over: {:?}", of(&all, "task_done"));
+    assert!(!of(&all, "plan_done").is_empty(), "it was finished: {:?} {:?}", of(&all, "task_done"), of(&all, "plan_lapsed"));
+    let plan = s.sim.plans.list.first().unwrap();
+    // The chairs stand in rows by the pavilion, not in the barn.
+    let chairs: Vec<Vec3> = s.sim.things.live().filter(|t| s.sim.thing_name(t.id) == "chair").map(|t| t.pos).collect();
+    assert_eq!(chairs.len(), 8, "every chair was moved");
+    assert!(chairs.iter().all(|c| (*c - at).length() < 25.0), "by the pavilion: {chairs:?}");
+    // Nearly all came (nobody was told to); the one who hates them didn't.
+    let gathered = plan.tasks[1].claimed.len();
+    assert!(gathered >= 7, "the village came: {gathered} of {}", ids.len());
+    assert!(!plan.people.contains(&sour), "Zed stayed away");
+    // And they did it in order, said what was asked, cheered.
+    let said = of(&all, "said");
+    assert!(said.iter().any(|e| e.text.contains("I choose Ben")) && said.iter().any(|e| e.text.contains("And I, Ada")), "{said:?}");
+    let one = s.sim.find_idea("two who choose each other say so before everyone").unwrap();
+    assert!(s.sim.ideas.holders(one).len() >= 5, "what it stood for spread: {:?}", s.sim.ideas.holders(one));
+    sound(&s);
+}
+
+/// No word of what these plans are for is in the engine or its prompts.
+#[test]
+fn the_engine_knows_no_institution_by_name() {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if p.file_name().is_some_and(|n| n != "tests") {
+                    walk(&p, out);
+                }
+            } else if p.extension().is_some_and(|x| x == "rs") && p.file_name().is_some_and(|n| n != "tests.rs") {
+                out.push(p);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    for f in files {
+        let text = std::fs::read_to_string(&f).unwrap().to_lowercase();
+        for word in ["wedding", "funeral", "marriage", "mayor", "religion", "jail", "worship", "election"] {
+            assert!(!text.contains(word), "{word} in {}", f.display());
+        }
+    }
+}
+
+/// Someone has died, and to those who hold with it the dead belong in the
+/// ground: a grave is dug, two carry the body to it, it is covered, people
+/// gather and a few words are said. All with verbs that were already there.
+#[test]
+fn the_dead_are_carried_and_buried_with_a_few_words() {
+    let w = world_with("burial", 92, bare());
+    let p = flat_spot(&w, 30.0);
+    let oak = add_type(&w, &fixture("sims/hut.js").replacen("name: \"wooden hut\"", "name: \"old oak\"", 1));
+    place(&w, oak, p + Vec3::new(22.0, 0.0, 0.0), 0.0);
+    let ada = add_char(&w, "Ada", "kind and generous", &["Cid: dear friend", "Ben: dear friend"], p);
+    let ben = add_char(&w, "Ben", "kind and generous", &["Cid: dear friend", "Ada: dear friend"], p + Vec3::new(4.0, 0.0, 0.0));
+    let dot = add_char(&w, "Dot", "kind and generous", &["Ada: dear friend", "Ben: dear friend"], p + Vec3::new(0.0, 0.0, 4.0));
+    let cid = add_char(&w, "Cid", "kind", &["Ada: dear friend"], p + Vec3::new(3.0, 0.0, 4.0));
+    let llm = Llm::scripted(w.db.clone(), Arc::new(move |sys: &str, msgs: &[Msg]| {
+        let user = msgs.last().map(|m| m.text.as_str()).unwrap_or("");
+        if sys.contains("You decide what a character") {
+            if user.contains("\"event\": \"reflect\"") && user.contains("\"character\": \"Ada\"") {
+                return r#"{"goal": "", "steps": [], "plan": {"what": "lay Cid to rest", "place": "old oak", "tasks": [
+                    {"text": "dig a grave", "kind": "act", "role": "Ada", "steps": [{"do": "do", "text": "dig a grave by the oak"}]},
+                    {"text": "bring Cid", "kind": "count", "what": "body of Cid", "n": 1, "after": [0]},
+                    {"text": "lay them in", "kind": "act", "role": "Ben", "after": [1], "steps": [{"do": "do", "text": "lay Cid in the grave and cover them", "on": "body of Cid"}]},
+                    {"text": "come and stand", "kind": "gather", "role": "everyone", "after": [2], "layout": "ring"},
+                    {"text": "say a few words", "kind": "act", "role": "Ada", "after": [3], "steps": [{"do": "say", "text": "Rest now, Cid."}]}
+                ]}}"#.into();
+            }
+            return r#"{"goal": "", "steps": []}"#.into();
+        }
+        if sys.contains("physics and common sense") {
+            if user.contains("dig a grave") {
+                return r#"{"narration": "Ada digs.", "ground": [{"depth_m": 1.2, "wide_m": 2, "sides": "sheer"}]}"#.into();
+            }
+            if user.contains("lay Cid in the grave") {
+                return r#"{"narration": "Ben lays them in and covers them.", "remove": ["target"]}"#.into();
+            }
+        }
+        "{}".into()
+    }));
+    let mut s = session(&w, 92, Some(llm));
+    s.sim.cfg.hunting = true;
+    s.sim.player.pos = p + Vec3::new(0.0, 0.0, 40.0);
+    let day = crate::render::sky::DAY_SECONDS;
+    s.sim.t = day * 1.33;
+    let all = record(&mut s);
+    s.step(0.1);
+    s.sim.kill(cid, "taken in the night", None);
+    let body = s.sim.things.live().find(|t| t.origin.remains == Some(cid)).map(|t| t.id).expect("a body");
+    assert!(!s.sim.things.get(body).unwrap().liftable(1), "too heavy for one");
+    assert!(run_until(&mut s, (day * 0.45) as f32, |s| !of(&all, "plan_done").is_empty()), "done: {:?} {:?} {:?}", of(&all, "task_done").iter().map(|e| e.text.clone()).collect::<Vec<_>>(), of(&all, "together"), s.sim.plans.list.first().map(|p| p.status));
+    assert!(!of(&all, "together").is_empty(), "two carried them");
+    assert!(s.sim.things.get(body).is_none(), "they are in the ground");
+    assert!(of(&all, "said").iter().any(|e| e.text.contains("Rest now")));
+    let plan = s.sim.plans.list.first().unwrap();
+    assert!(plan.people.contains(&ada) && plan.people.contains(&ben) && plan.people.contains(&dot));
+    sound(&s);
+}

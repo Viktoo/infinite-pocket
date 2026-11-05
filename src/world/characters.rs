@@ -145,6 +145,12 @@ pub struct Decision {
     /// Who they have become, on growing up: {"personality", "goals"}.
     #[serde(default, rename = "become", skip_serializing_if = "Option::is_none")]
     pub become_: Option<serde_json::Value>,
+    /// Something they set out to do with others (see `sim::plans`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<serde_json::Value>,
+    /// The words of a plan they take part in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join: Option<String>,
     /// Something they have come to think (see `sim::ideas`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idea: Option<serde_json::Value>,
