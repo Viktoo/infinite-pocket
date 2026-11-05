@@ -1280,7 +1280,7 @@ impl Sim {
             }
         }
         // Night: home and to bed.
-        let up = night && (self.grudge_near(cid).is_some() || self.habit_due(cid) || self.plan_due(cid));
+        let up = night && (self.grudge_near(cid).is_some() || self.habit_due(cid) || self.plan_due(cid) || self.evening_yet(cid));
         let Some(n) = self.cast.get_mut(cid) else { return };
         let to_bed = n.a.spot.as_ref().is_some_and(|s| s.sleep);
         if night && !n.a.asleep && !to_bed && n.a.task.is_none() && n.mission.is_none() && !n.plan.iter().any(|a| matches!(a, Action::Sleep)) && !self.social.busy(ActorId::Npc(cid)) && n.species.want.is_empty() && !n.species.hostile && !up {

@@ -185,6 +185,16 @@ impl Sim {
     }
 
     /// Whether a habit of theirs holds them up now (past bedtime, say).
+    /// Dark has only just come and they aren't ready for bed: the sociable stay
+    /// up longest, children not at all, and nobody with the dark's own about.
+    pub fn evening_yet(&self, cid: i64) -> bool {
+        const DARK: f32 = 19.2;
+        const LONGEST: f32 = 3.0;
+        let Some(n) = self.cast.get(cid) else { return false };
+        let hour = self.hour();
+        !self.night.hunting && self.person(cid) && self.grown(cid) && hour >= DARK && hour - DARK < n.traits.sociable * LONGEST
+    }
+
     pub fn habit_due(&self, cid: i64) -> bool {
         let (hour, day) = (self.hour(), (self.t / DAY_SECONDS).floor());
         self.goals.list.iter().any(|g| g.owner == cid && g.open() && g.every.as_ref().is_some_and(|e| e.open_at(hour) && e.done_day != day))

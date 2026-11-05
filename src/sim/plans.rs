@@ -511,8 +511,10 @@ impl Sim {
 
     /// Whether something they took on holds them up tonight.
     pub fn plan_due(&self, cid: i64) -> bool {
+        const OVERDUE_HOURS: f64 = 3.0;
         let t = self.t;
-        self.plans.list.iter().any(|p| p.open() && p.tasks.iter().enumerate().any(|(i, x)| x.claimed.contains(&cid) && !x.done_by.contains(&cid) && x.at.is_some() && p.ready(i, t)))
+        let late = t - OVERDUE_HOURS * DAY_SECONDS / 24.0;
+        self.plans.list.iter().any(|p| p.open() && p.tasks.iter().enumerate().any(|(i, x)| x.claimed.contains(&cid) && !x.done_by.contains(&cid) && x.at.is_some_and(|at| at > late) && p.ready(i, t)))
     }
 
     /// How much someone would want to take part: what they feel for whoever

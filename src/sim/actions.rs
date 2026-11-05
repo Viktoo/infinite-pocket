@@ -979,7 +979,8 @@ impl Sim {
         let strength = self.strength(who);
         match t.holder {
             Some(h) if h != who => {
-                if t.co_holder.is_some() || mass <= strength {
+                // Whether it wants a second pair of hands is for whoever has it.
+                if t.co_holder.is_some() || mass <= self.strength(h) {
                     return fail(format!("{} is holding the {}", self.actor_name(h), r.name));
                 }
                 // The other end of something heavy.

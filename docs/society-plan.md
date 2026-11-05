@@ -341,3 +341,14 @@ Steps 1 and 2 are cheap and change the feel right away. Step 5 is the big one.
 Then a reader test: run seven game days with a real LLM and give the chronicle to
 another LLM, asking what surprising thing happened and whether it follows from what
 came before. Read these ourselves. Numbers won't tell us if it is a good story.
+
+## What real runs taught us
+
+Fresh Maple Cove and Marinella, 30 to 64 game hours, about $9 for 40 hours.
+
+- Who a goal names, or who they feel most about, stays in mind when out of sight. Without this nobody went to find anyone.
+- After dark the grown stay up as long as they are sociable, up to three hours, unless the dark hunts. Bed at sunset made every sunset plan fail.
+- A plan holds someone up at night only within three hours of its hour.
+- A body stopped by furniture looks for a way round. With no way to bed, they lie down where they are.
+- A stray throw is nobody's blow. Fear moves feet only while someone is dangerous.
+- Open: no bond yet in 64 hours, though courtship now happens. Claims are rare. Catch is often proposed with no ball in reach. A sleeper's refused gift is retried.

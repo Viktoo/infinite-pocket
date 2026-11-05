@@ -979,3 +979,44 @@ fn who_their_goals_name_is_on_their_mind_out_of_sight() {
     assert!(line.contains("Finn O'Leary") && !line.contains("Nell ("), "{line}");
     assert!(s.sim.decide_context(clara, "").contains("On your mind"));
 }
+
+/// Whether something wants two is for whoever has hold of it, however strong
+/// the one who comes to help.
+#[test]
+fn the_strong_take_the_other_end_from_the_weak() {
+    let w = world_with("ends", 99, bare());
+    let p = flat_spot(&w, 30.0);
+    let chair = place(&w, add_type(&w, &fixture("physics/crate.js")), p + Vec3::new(0.5, 0.0, 0.0), 0.0);
+    let (a, b) = (ActorId::Npc(add_char(&w, "Abe", "An old man.", &[], p)), ActorId::Npc(add_char(&w, "Dale", "A strong man.", &[], p + Vec3::new(1.0, 0.0, 0.0))));
+    let mut s = session(&w, 99, None);
+    s.step(0.1);
+    let id = s.sim.liven(&Target::Instance(chair)).unwrap();
+    let weak = s.sim.strength(a);
+    s.sim.actor_mut(b).unwrap().dims.mass *= 3.0;
+    s.sim.things.get_mut(id).unwrap().props[P_MASS] = weak * 1.5;
+    s.sim.things.get_mut(id).unwrap().anchored = false;
+    let by = s.sim.things.get(id).unwrap().pos;
+    s.sim.actor_mut(a).unwrap().pos = by;
+    s.sim.actor_mut(b).unwrap().pos = by;
+    s.sim.act(a, Action::Hold { target: Target::Thing(id) }).unwrap();
+    s.sim.act(b, Action::Hold { target: Target::Thing(id) }).expect("the other end");
+    assert_eq!(s.sim.things.get(id).unwrap().co_holder, Some(b));
+}
+
+/// Dark comes and the grown stay up a while, the sociable longest; children
+/// go in, and in time so does everyone.
+#[test]
+fn an_evening_before_bed() {
+    let w = world_with("evening", 100, bare());
+    let p = flat_spot(&w, 30.0);
+    let (a, b) = (add_char(&w, "Gus", "A publican.", &[], p), add_char(&w, "Hal", "A hermit.", &[], p + Vec3::new(2.0, 0.0, 0.0)));
+    let mut s = session(&w, 100, None);
+    s.step(0.1);
+    s.sim.cast.get_mut(a).unwrap().traits.sociable = 0.9;
+    s.sim.cast.get_mut(b).unwrap().traits.sociable = 0.1;
+    use crate::render::sky::DAY_SECONDS;
+    s.sim.t = DAY_SECONDS * 2.0 + DAY_SECONDS * 20.0 / 24.0;
+    assert!(s.sim.evening_yet(a) && !s.sim.evening_yet(b), "at 20:00");
+    s.sim.t = DAY_SECONDS * 2.0 + DAY_SECONDS * 23.0 / 24.0;
+    assert!(!s.sim.evening_yet(a), "at 23:00");
+}
