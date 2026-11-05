@@ -65,6 +65,33 @@ pub enum Source {
     Plan,
 }
 
+/// A goal that comes round again: an hour of the day, kept or missed.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Every {
+    pub from: f32,
+    pub to: f32,
+    /// The game day it was last kept, last missed, last asked along for, and first due.
+    #[serde(default)]
+    pub done_day: f64,
+    #[serde(default)]
+    pub missed_day: f64,
+    #[serde(default)]
+    pub asked_day: f64,
+    #[serde(default)]
+    pub started_day: f64,
+    #[serde(default)]
+    pub kept: u32,
+    /// Since when they have been there, this time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<f64>,
+}
+
+impl Every {
+    pub fn open_at(&self, hour: f32) -> bool {
+        if self.from <= self.to { hour >= self.from && hour < self.to } else { hour >= self.from || hour < self.to }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Goal {
     pub id: u64,
@@ -93,6 +120,15 @@ pub struct Goal {
     /// Its planner was asked whether it was met (until this game time).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub judging: Option<f64>,
+    /// It comes round again (a habit), and never closes by being met.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub every: Option<Every>,
+    /// Who they like to bring along.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with: Option<ActorId>,
+    /// When their planner was last asked what next (a goal in words).
+    #[serde(default)]
+    pub tried: f64,
 }
 
 impl Goal {
@@ -173,7 +209,7 @@ impl Sim {
         self.goals.next = self.goals.next.max(1);
         let id = self.goals.next;
         self.goals.next += 1;
-        let g = Goal { id, owner, want, text: text.trim().to_string(), why: why.trim().to_string(), priority: priority.clamp(0.0, 1.0), deadline, progress: 0.0, status: Status::Open, promised_to, steps: Vec::new(), source, since: t, closed: None, judging: None };
+        let g = Goal { id, owner, want, text: text.trim().to_string(), why: why.trim().to_string(), priority: priority.clamp(0.0, 1.0), deadline, progress: 0.0, status: Status::Open, promised_to, steps: Vec::new(), source, since: t, closed: None, judging: None, every: None, with: None, tried: 0.0 };
         let crosses = g.crosses();
         let name = self.actor_name(ActorId::Npc(owner));
         let line = match promised_to {
@@ -272,6 +308,9 @@ impl Sim {
         if !alive(self, me) {
             return Some(false);
         }
+        if g.every.is_some() {
+            return None;
+        }
         let held_fits = |s: &Sim, a: ActorId, what: &str| s.actor(a).and_then(|x| x.held).is_some_and(|h| fits(what, &s.thing_name(h)));
         match &g.want {
             Want::Hold { what } => held_fits(self, me, what).then_some(true),
@@ -308,6 +347,7 @@ impl Sim {
         }
         self.goals.acc = 0.0;
         self.note_goal_steps();
+        self.step_habits();
         let t = self.t;
         let open: Vec<Goal> = self.goals.list.iter().filter(|g| g.open()).cloned().collect();
         for g in open {
@@ -408,7 +448,8 @@ impl Sim {
     /// A planner's answer about a goal in words that came due.
     pub fn goal_judged(&mut self, cid: i64, kept: bool) {
         let t = self.t;
-        let Some(id) = self.goals.list.iter().find(|g| g.owner == cid && g.open() && g.judging.is_some_and(|u| t <= u + 1.0)).map(|g| g.id) else { return };
+        let asked = |g: &Goal| g.judging.is_some_and(|u| t <= u + 1.0) || (matches!(g.want, Want::Words { .. }) && g.every.is_none() && g.tried > 0.0 && t - g.tried < JUDGE_SECS);
+        let Some(id) = self.goals.list.iter().find(|g| g.owner == cid && g.open() && asked(g)).map(|g| g.id) else { return };
         self.close_goal(id, kept, if kept { "" } else { "it wasn't done" });
     }
 
@@ -463,6 +504,14 @@ impl Sim {
         }
     }
 
+    /// The open goal in words they have gone longest without acting on.
+    pub fn goal_to_try(&mut self, cid: i64, gap: f64) -> Option<String> {
+        let t = self.t;
+        let g = self.goals.list.iter_mut().filter(|g| g.owner == cid && g.open() && g.every.is_none() && matches!(g.want, Want::Words { .. }) && t - g.tried > gap).max_by(|a, b| a.priority.total_cmp(&b.priority).then(b.tried.total_cmp(&a.tried)))?;
+        g.tried = t;
+        Some(g.text.clone())
+    }
+
     /// Their goals in a line, for their planner.
     pub fn goals_line(&self, cid: i64) -> Option<String> {
         let t = self.t;
@@ -483,6 +532,9 @@ impl Sim {
                 }
                 if g.source == Source::Persona {
                     tail.push("your own aim".into());
+                }
+                if let Some(e) = &g.every {
+                    tail.push(format!("every day, {:.0}:00 to {:.0}:00", e.from, e.to));
                 }
                 if !tail.is_empty() {
                     s = format!("{s} ({})", tail.join(", "));

@@ -23,6 +23,7 @@ pub mod config;
 pub mod env;
 pub mod exposure;
 pub mod fear;
+pub mod reflect;
 pub mod feeling;
 pub mod footing;
 pub mod goals;
@@ -1050,6 +1051,7 @@ impl Sim {
             self.step_fear();
             self.step_found_bodies();
             self.step_goals(1.0);
+            self.step_reflection();
         }
         self.pump_requests(dt);
     }

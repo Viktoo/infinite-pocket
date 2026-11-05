@@ -56,6 +56,11 @@ impl Sim {
             let k = self.timid(ActorId::Npc(c));
             self.social.add_fear(ActorId::Npc(c), by, shock * k);
             let care = self.appraise(ActorId::Npc(c), victim, by, shock);
+            if care >= 0.3 {
+                if let Some(n) = self.cast.get_mut(c) {
+                    n.shaken = true;
+                }
+            }
             self.moved_by(c, victim, by, died, care);
         }
         // Those who saw it die needn't find the body to know.

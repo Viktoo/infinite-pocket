@@ -108,3 +108,92 @@ fn anger_fades() {
     s.sim.fade_feeling((crate::render::sky::DAY_SECONDS * 8.0) as f32);
     assert!(s.sim.social.anger(ActorId::Npc(ola), ActorId::Player) < 0.2);
 }
+
+/// A planner that answers its "think it over" question from a script, and
+/// has no other ideas.
+fn thinks(w: &W, f: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> Arc<Llm> {
+    Llm::scripted(w.db.clone(), Arc::new(move |sys: &str, msgs: &[Msg]| {
+        let user = msgs.last().map(|m| m.text.as_str()).unwrap_or("");
+        if sys.contains("You decide what a character") {
+            return f(user).unwrap_or_else(|| r#"{"goal": "", "steps": []}"#.into());
+        }
+        "{}".into()
+    }))
+}
+
+/// Run a game until `done` or `secs` have gone by, waiting for the planner.
+fn run_until(s: &mut Session, secs: f32, mut done: impl FnMut(&Session) -> bool) -> bool {
+    let steps = (secs / 0.25) as usize;
+    for i in 0..steps {
+        s.step(0.25);
+        if i % 8 == 0 {
+            s.pump(std::time::Duration::from_millis(2));
+            if done(s) {
+                return true;
+            }
+        }
+    }
+    done(s)
+}
+
+/// A person thinks it over one morning and takes up an hour of their own:
+/// they go up to the rock at dawn, day after day, and it strengthens. They
+/// bring a friend along. Nothing in the engine knows what a dawn watch is.
+#[test]
+fn a_habit_taken_up_in_the_morning_is_kept_day_after_day() {
+    let w = world_with("habit", 84, bare());
+    let p = flat_spot(&w, 30.0);
+    let rock = add_type(&w, &fixture("sims/hut.js").replacen("name: \"wooden hut\"", "name: \"lookout rock\"", 1));
+    place(&w, rock, p + Vec3::new(20.0, 0.0, 12.0), 0.0);
+    let ada = add_char(&w, "Ada", "quiet", &["Ben: dear friend"], p);
+    let ben = add_char(&w, "Ben", "friendly", &["Ada: dear friend"], p + Vec3::new(3.0, 0.0, 0.0));
+    let llm = thinks(&w, |user| {
+        (user.contains("\"event\": \"reflect\"") && user.contains("\"character\": \"Ada\"")).then(|| r#"{"goal": "", "steps": [], "habit": {"text": "watch the light come up", "from_hour": 6, "to_hour": 8.5, "place": "lookout rock", "with": "Ben"}}"#.to_string())
+    });
+    let mut s = session(&w, 84, Some(llm));
+    s.sim.player.pos = p + Vec3::new(-20.0, 0.0, 0.0);
+    let day = crate::render::sky::DAY_SECONDS;
+    s.sim.t = day * 1.0 + day * 0.40;
+    let all = record(&mut s);
+    assert!(run_until(&mut s, 300.0, |s| s.sim.goals.list.iter().any(|g| g.owner == ada && g.every.is_some())), "she took it up");
+    // Two dawns.
+    s.sim.t = day * 2.0 + day * 0.2;
+    let kept = |s: &Session| s.sim.goals.list.iter().find(|g| g.owner == ada && g.every.is_some()).map(|g| g.every.as_ref().unwrap().kept).unwrap_or(0);
+    assert!(run_until(&mut s, (day * 0.3) as f32, |s| kept(s) >= 1), "kept the first dawn");
+    let at = s.sim.cast.get(ada).unwrap().a.pos;
+    assert!((at - (p + Vec3::new(20.0, 0.0, 12.0))).length() < 12.0, "at the rock: {at}");
+    assert!(of(&all, "goal_set").iter().any(|e| e.actor == Some(ActorId::Npc(ben)) && e.text.contains("join Ada")), "Ben was asked along: {:?}", of(&all, "goal_set"));
+    s.sim.t = day * 3.0 + day * 0.2;
+    assert!(run_until(&mut s, (day * 0.3) as f32, |s| kept(s) >= 2), "and the next");
+    // It is saved with them.
+    s.save();
+    let s2 = session(&w, 85, None);
+    assert!(s2.sim.goals.list.iter().any(|g| g.owner == ada && g.every.as_ref().is_some_and(|e| e.kept >= 2)));
+    assert!(s2.sim.cast.get(ada).unwrap().reflected > 0.0);
+    // Left alone it wears away.
+    let mut s3 = s2;
+    for d in 4..12 {
+        s3.sim.t = day * d as f64 + day * 0.37;
+        if let Some(n) = s3.sim.cast.get_mut(ada) {
+            n.a.asleep = true;
+        }
+        s3.sim.step_habits();
+    }
+    assert!(!s3.sim.goals.list.iter().any(|g| g.owner == ada && g.every.is_some() && g.open()), "missed day after day, it fell away");
+}
+
+/// A long aim in words is acted on: their free moments ask what to do about it.
+#[test]
+fn an_aim_in_words_is_acted_on() {
+    let w = world_with("aim", 86, bare());
+    let p = flat_spot(&w, 30.0);
+    let ada = add_char(&w, "Ada", "kind", &[], p);
+    let llm = thinks(&w, |user| user.contains("You have set your mind on this: find out who lives over the hill").then(|| r#"{"goal": "go and see", "say": "Right.", "steps": [{"do": "wave"}], "kept": true}"#.to_string()));
+    let mut s = session(&w, 86, Some(llm));
+    s.sim.player.pos = p + Vec3::new(-10.0, 0.0, 0.0);
+    s.sim.t = crate::render::sky::DAY_SECONDS * 1.4;
+    let all = record(&mut s);
+    s.sim.add_goal(ada, crate::sim::goals::Want::Words { text: "find out who lives over the hill".into() }, "find out who lives over the hill", "my own idea", 0.6, None, None, crate::sim::goals::Source::Plan);
+    assert!(run_until(&mut s, 400.0, |s| !of(&all, "goal_met").is_empty()), "acted on, and done: {:?}", of(&all, "decided"));
+    let _ = s;
+}

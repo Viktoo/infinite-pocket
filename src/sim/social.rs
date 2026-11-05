@@ -450,6 +450,11 @@ impl Sim {
         }
     }
 
+    /// Would they go along with what someone asks of them?
+    pub(super) fn npc_goes_along(&mut self, cid: i64, from: ActorId) -> bool {
+        self.npc_wants(cid, from, &Activity::Other(String::new()))
+    }
+
     /// Would this character agree?
     fn npc_wants(&mut self, cid: i64, from: ActorId, act: &Activity) -> bool {
         let me = ActorId::Npc(cid);

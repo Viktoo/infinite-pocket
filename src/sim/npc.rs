@@ -59,6 +59,8 @@ pub struct Traits {
     pub brave: f32,
     pub generous: f32,
     pub crafty: f32,
+    /// How far their mind strays from other people's. Most are near 0, a few aren't.
+    pub strange: f32,
 }
 
 impl Traits {
@@ -75,6 +77,7 @@ impl Traits {
             brave: clamp(0.5 + 0.15 * has(&["brave", "bold", "fearless", "soldier", "guard", "stubborn"]) - 0.15 * has(&["timid", "nervous", "anxious", "fearful", "cautious"]) + jitter(4)),
             generous: clamp(0.5 + 0.15 * has(&["generous", "kind", "giving", "caring", "gentle"]) - 0.2 * has(&["greedy", "stingy", "selfish", "miser"]) + jitter(5)),
             crafty: clamp(0.35 + 0.2 * has(&["smith", "carpenter", "maker", "tinker", "builder", "artist", "craft", "inventor", "potter", "weaver", "mender"]) + jitter(6)),
+            strange: crate::noise::u2f(crate::noise::pcg(seed ^ 0x51A5)).powi(4),
         }
         .given(&p.traits)
     }
@@ -93,6 +96,7 @@ impl Traits {
                 "brave" => self.brave = v,
                 "generous" => self.generous = v,
                 "crafty" => self.crafty = v,
+                "strange" => self.strange = v,
                 _ => {}
             }
         }
@@ -120,6 +124,7 @@ impl Traits {
             brave: blend(self.brave, t.bold).clamp(0.0, 1.0),
             generous: if sapient { self.generous } else { 0.2 },
             crafty: if sapient { self.crafty } else { 0.0 },
+            strange: if sapient { self.strange } else { 0.0 },
         }
     }
 }
@@ -213,6 +218,10 @@ pub struct Npc {
     /// Where something they reached for was out of their reach, and until
     /// when they leave it be (so they look elsewhere, not try again and again).
     pub unreachable: Vec<(Vec3, f64)>,
+    /// When they last thought over their life (see `reflect`), and whether
+    /// something has shaken them since.
+    pub reflected: f64,
+    pub shaken: bool,
 }
 
 impl Npc {
@@ -243,7 +252,7 @@ impl Npc {
     }
 
     pub fn saved(&self, t: f64) -> SavedState {
-        SavedState { x: self.a.pos.x, z: self.a.pos.z, y: Some(self.a.pos.y), yaw: self.a.yaw, asleep: self.a.asleep, needs: Some(self.needs), held: self.a.held, goal: self.goal.clone(), t, dead: self.dead, dressed: self.dressed, tricks: self.tricks.clone(), born: self.born, parents: self.parents.clone(), lineage: self.lineage, last_birth: self.last_birth, frights: self.frights, habit: super::surprise::habit_now(self.habit, t - self.habit_at), work: self.work(), props: Default::default(), spot: self.a.spot.as_ref().filter(|s| s.stage == super::spots::Stage::In).and_then(|s| serde_json::to_value(s).ok()), away: self.away, seen_dead: self.seen_dead.clone() }
+        SavedState { x: self.a.pos.x, z: self.a.pos.z, y: Some(self.a.pos.y), yaw: self.a.yaw, asleep: self.a.asleep, needs: Some(self.needs), held: self.a.held, goal: self.goal.clone(), t, dead: self.dead, dressed: self.dressed, tricks: self.tricks.clone(), born: self.born, parents: self.parents.clone(), lineage: self.lineage, last_birth: self.last_birth, frights: self.frights, habit: super::surprise::habit_now(self.habit, t - self.habit_at), work: self.work(), props: Default::default(), spot: self.a.spot.as_ref().filter(|s| s.stage == super::spots::Stage::In).and_then(|s| serde_json::to_value(s).ok()), away: self.away, seen_dead: self.seen_dead.clone(), reflected: self.reflected }
     }
 
     pub fn gpu(&self, body: &TypeEntry) -> GpuInst {
@@ -381,6 +390,8 @@ impl Cast {
             last_greet: f64::MIN,
             deliver: None,
             unreachable: Vec::new(),
+            reflected: s.reflected,
+            shaken: false,
             mission: None,
             asked_by: None,
             helping: None,
@@ -1241,7 +1252,7 @@ impl Sim {
             }
         }
         // Night: home and to bed.
-        let up = night && self.grudge_near(cid).is_some();
+        let up = night && (self.grudge_near(cid).is_some() || self.habit_due(cid));
         let Some(n) = self.cast.get_mut(cid) else { return };
         let to_bed = n.a.spot.as_ref().is_some_and(|s| s.sleep);
         if night && !n.a.asleep && !to_bed && n.a.task.is_none() && n.mission.is_none() && !n.plan.iter().any(|a| matches!(a, Action::Sleep)) && !self.social.busy(ActorId::Npc(cid)) && n.species.want.is_empty() && !n.species.hostile && !up {
@@ -1871,6 +1882,7 @@ impl Sim {
         n.log_decision(t, format!("decided: {summary}"));
         let mut steps: Vec<Action> = d.steps.iter().filter_map(parse_step).take(10).collect();
         self.decision_goals(cid, &d, &steps);
+        self.decision_mind(cid, &d);
         let said = d.say.as_ref().is_some_and(|s| !s.trim().is_empty());
         let mut steps = self.need_decision(cid, std::mem::take(&mut steps), said);
         // Making something and then giving it: the thing takes a while to be

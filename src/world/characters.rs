@@ -88,6 +88,9 @@ pub struct SavedState {
     /// The dead whose bodies they have come upon (or saw die).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub seen_dead: Vec<i64>,
+    /// When they last thought over their life.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub reflected: f64,
 }
 
 fn is_zero_i(v: &i64) -> bool {
@@ -130,4 +133,10 @@ pub struct Decision {
     /// Whether a goal that came due was met (asked at its deadline).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept: Option<bool>,
+    /// A habit they take up (see `sim::reflect`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub habit: Option<serde_json::Value>,
+    /// How they have come to feel about people: [{"who", "anger", "awe", "affection", "trust"}].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feel: Option<serde_json::Value>,
 }

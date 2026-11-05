@@ -472,9 +472,27 @@ impl Sim {
         let me = ActorId::Npc(cid);
         let Some(pos) = self.actor(me).map(|a| a.pos) else { return Vec::new() };
         let held = self.actor(me).and_then(|a| a.held);
-        let goals: Vec<(u64, Want, String, f32)> = self.goals_of(cid).into_iter().map(|g| (g.id, g.want.clone(), g.text.clone(), g.priority)).collect();
+        let goals: Vec<(u64, Want, String, f32, Option<super::goals::Every>)> = self.goals_of(cid).into_iter().map(|g| (g.id, g.want.clone(), g.text.clone(), g.priority, g.every.clone())).collect();
         let mut out = Vec::new();
-        for (id, want, text, priority) in goals {
+        let (hour, day) = (self.hour(), (self.t / crate::render::sky::DAY_SECONDS).floor());
+        for (id, want, text, priority, every) in goals {
+            // A habit: its hour, not yet kept today: go there and stay a while.
+            if let Some(e) = every {
+                if e.open_at(hour) && e.done_day != day {
+                    let mut steps = Vec::new();
+                    let mut dist = 0.0;
+                    if let Want::Be { place } = &want {
+                        let Some(tg) = self.find_named(place, pos, me) else { continue };
+                        dist = self.resolve(&tg, me).map(|r| (r.pos - pos).length()).unwrap_or(1e9);
+                        if dist > 5.0 {
+                            steps.push(Action::Goto { target: tg, run: false });
+                        }
+                    }
+                    steps.push(Action::Wait { secs: 20.0 });
+                    out.push((id, steps, text, priority + 1.0, dist * 0.3));
+                }
+                continue;
+            }
             let held_fits = |s: &Sim, what: &str| held.is_some_and(|h| fits(what, &s.thing_name(h)));
             let loose_fitting = |s: &mut Sim, what: &str| {
                 let ids = s.things.near(pos, 30.0);
@@ -600,8 +618,13 @@ impl Sim {
         // With an LLM, the planner is the main brain when its turn comes:
         // it hears the menu; meanwhile the scorer carries on.
         if safe && self.has_llm && !self.social.busy(me) {
+            let gap = self.cfg.plan_secs as f64 * 3.0;
+            let aim = if self.mind_of(me) == Mind::Sapient { self.goal_to_try(cid, gap) } else { None };
             let what = match self.mind_of(me) {
-                Mind::Sapient => "A free moment. What do you do next? Choose from what you could do, or anything else that fits who you are.".to_string(),
+                Mind::Sapient => match aim {
+                    Some(aim) => format!("A free moment. You have set your mind on this: {aim}. What do you do about it now? Give real steps, with what is really around you, or \"kept\": true if it is done, or false if you give it up."),
+                    None => "A free moment. What do you do next? Choose from what you could do, or anything else that fits who you are.".to_string(),
+                },
                 _ => {
                     let sp = self.cast.get(cid).map(|n| n.species.name.clone()).unwrap_or_default();
                     format!("You are a {sp}: a simple mind, no words, only sounds and gestures. Choose what you do next from your needs and what is around you, as a {sp} would.")

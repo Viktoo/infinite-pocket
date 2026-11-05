@@ -429,7 +429,14 @@ async fn run(ctx: Ctx, cmd: Cmd) {
             let name = serde_json::from_str::<Persona>(&persona).map(|p| p.name).unwrap_or_default();
             let summary = ctx.db.summary(cid).map(|s| s.0).unwrap_or_default();
             let mems = ctx.db.memories(cid).unwrap_or_default();
-            let recent: Vec<String> = mems.iter().rev().take(6).map(|m| m.text.clone()).collect();
+            // Thinking over one's life reaches further back, for what mattered.
+            let recent: Vec<String> = if event == "reflect" {
+                let mut lately: Vec<&crate::db::MemoryRow> = mems.iter().rev().take(60).collect();
+                lately.sort_by(|a, b| b.importance.total_cmp(&a.importance));
+                lately.into_iter().take(14).map(|m| m.text.clone()).collect()
+            } else {
+                mems.iter().rev().take(6).map(|m| m.text.clone()).collect()
+            };
             let dctx = DecisionCtx {
                 character: name,
                 persona,
