@@ -55,13 +55,17 @@ impl Sim {
         for c in seen {
             let k = self.timid(ActorId::Npc(c));
             self.social.add_fear(ActorId::Npc(c), by, shock * k);
+            let was = self.social.anger(ActorId::Npc(c), by);
             let care = self.appraise(ActorId::Npc(c), victim, by, shock);
             if care >= 0.3 {
                 if let Some(n) = self.cast.get_mut(c) {
                     n.shaken = true;
                 }
             }
-            self.moved_by(c, victim, by, died, care);
+            // Only the moment it boils over.
+            if was < super::feeling::BLOWS {
+                self.moved_by(c, victim, by, died, care);
+            }
         }
         // Those who saw it die needn't find the body to know.
         if let (true, ActorId::Npc(dead)) = (died, victim) {

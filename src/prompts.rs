@@ -433,7 +433,7 @@ pub const CULTURE_TASK: &str = r#"Here is a settlement in a small simulated worl
 pub const PLAN_TASK: &str = r#"Someone in a small simulated world means to do something with others. Write it as tasks that people can really carry out, with what is really around (or can be made), in the order they come. Reply with one JSON object only:
 {"tasks": [ ... ], "standing": false}
 Each task: {"text": "a few words anyone could understand", "role": "" (anyone) | "everyone" | "a person's name", "after": [indexes of tasks that come first], "at_hours": hours from now or null, "need": how many people at most (0: as many as come), "layout": "rows" | "ring" | "line" | "scatter", "every": null or [from_hour, to_hour] for what comes round every day, and one of:}
-  "kind": "count", "what": "chair", "n": 12: so many things like that brought to the place (they are fetched, or made if there are none; "layout" says how they are set out)
+  "kind": "count", "what": "chair", "n": 12: so many things like that brought to the place (they are fetched, or made if there are none; a few people carrying by hand: as many as they could really bring in the time, a dozen at the very most; "layout" says how they are set out)
   "kind": "gather", "n": 0: people come and stand at the place at the time set (0: as many as come; "layout" says how they stand)
   "kind": "act", "steps": [ steps in the planner's language: {"do": "say", "text": "…"}, {"do": "gesture", "kind": "bow"}, {"do": "do", "text": "hang lanterns on the gazebo"}, {"do": "give", "to": "…"}, {"do": "dig", "at": "…"} … ]: things done, by whoever has the role (with "everyone", all those present at once)
   "kind": "words": anything else; whoever takes it works out how.

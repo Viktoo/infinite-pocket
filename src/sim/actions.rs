@@ -1305,11 +1305,22 @@ impl Sim {
         if e <= 0.0 {
             return fail(format!("the {tname} isn't something to eat"));
         }
-        if t.mass() > 5.0 {
-            return fail(format!("the {tname} is too big to eat"));
-        }
         let name = self.actor_name(who);
         let pos = t.pos;
+        // Too big to finish: a helping off it, and there is that much less.
+        if t.mass() > 5.0 {
+            if let Some(x) = self.things.get_mut(id) {
+                x.props[P_MASS] -= 1.0;
+                x.dirty = true;
+            }
+            if let ActorId::Npc(c) = who {
+                if let Some(n) = self.cast.get_mut(c) {
+                    n.needs.hunger = (n.needs.hunger - (e * 1.5).max(0.4)).max(0.0);
+                }
+            }
+            self.event("ate", Some(who), Some(format!("thing:{id}")), format!("{name} had some of the {tname}"), Some(pos), json!({ "edible": e }));
+            return Ok(Outcome::ok(format!("{name} has some of the {tname}")));
+        }
         self.release(id);
         self.things.remove(id);
         if let ActorId::Npc(c) = who {

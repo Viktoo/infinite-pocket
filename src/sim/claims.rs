@@ -109,6 +109,11 @@ impl Sim {
         if owner == who || t.origin.site.is_some() {
             return false;
         }
+        // What is for playing with is for anyone; what is in the family is the family's.
+        let toy = super::props::is_toy(&t.props);
+        if toy || self.social.rel(who, owner).is_some_and(|r| r.family || r.partner) || self.social.joint_of(who).is_some() {
+            return false;
+        }
         // Whoever is at work on what the owner set out to do has leave.
         if let ActorId::Npc(c) = who {
             if self.plans.list.iter().any(|p| p.open() && ActorId::Npc(p.by) == owner && p.people.contains(&c)) {
@@ -125,7 +130,7 @@ impl Sim {
         for c in seen {
             let me = ActorId::Npc(c);
             let care = if me == owner { 1.0 } else { self.care_for(me, owner) };
-            self.social.add_anger(me, who, 0.25 * care);
+            self.social.add_anger(me, who, 0.22 * care);
             let r = self.social.rel_mut(me, who);
             r.trust = (r.trust - 0.3 * care.max(0.2)).max(-1.0);
             r.affection = (r.affection - 0.15 * care).max(-1.0);

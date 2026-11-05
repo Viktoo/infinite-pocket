@@ -283,6 +283,12 @@ impl Sim {
         }
         self.driving.remove(&who);
         self.routes.remove(&who);
+        if let ActorId::Npc(c) = who {
+            let t = self.t;
+            if let Some(n) = self.cast.get_mut(c) {
+                n.off_vehicle = t;
+            }
+        }
         if seat_no == 0 && moves {
             self.drives.insert(id, 0.0);
             if let Some(t) = self.things.get_mut(id) {

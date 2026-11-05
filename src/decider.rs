@@ -55,6 +55,13 @@ impl Decider for LlmDecider {
             req.max_tokens = 1500;
             req.effort = Some("low");
             let reply = self.llm.complete(&req, "decide").await.ok()?;
+            // A record of what minds said, for reading a headless run.
+            if let Ok(path) = std::env::var("POCKET_TRACE_MINDS") {
+                use std::io::Write;
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                    let _ = writeln!(f, "{}", serde_json::json!({ "who": ctx.character, "event": ctx.event, "reply": reply }));
+                }
+            }
             let v = extract_json(&reply).ok()?;
             parse_decision(&v)
         })

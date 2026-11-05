@@ -231,6 +231,8 @@ pub struct Npc {
     pub site_needs: Vec<(String, u32)>,
     /// Their place has someone in range: they run though they are beyond it.
     pub place_awake: bool,
+    /// When they last got out of something.
+    pub off_vehicle: f64,
 }
 
 impl Npc {
@@ -406,6 +408,7 @@ impl Cast {
             last_craft: None,
             site_needs: Vec::new(),
             place_awake: false,
+            off_vehicle: f64::MIN,
             mission: None,
             asked_by: None,
             helping: None,
@@ -939,7 +942,8 @@ impl Sim {
             if let ActorId::Npc(c) = who {
                 let dest = self.resolve(target, who).map(|r| r.pos);
                 let asked = self.interp.mount_asked.get(&who) == Some(&deadline.to_bits());
-                let free = self.actor(who).is_some_and(|a| !a.seated() && a.carried_by.is_none());
+                // (Not straight back into what they just got out of.)
+                let free = self.actor(who).is_some_and(|a| !a.seated() && a.carried_by.is_none()) && self.cast.get(c).is_none_or(|n| self.t - n.off_vehicle > 45.0);
                 if let (Some(dest), false, true) = (dest, asked, free) {
                     // Looked for once per trip.
                     self.interp.mount_asked.insert(who, deadline.to_bits());

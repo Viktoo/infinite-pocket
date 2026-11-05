@@ -385,7 +385,7 @@ impl Sim {
                 return true;
             }
         }
-        self.attack(cid, target, tp, d);
+        self.attack(cid, target, tp, d, false);
         true
     }
 
@@ -393,17 +393,17 @@ impl Sim {
     /// something to strike with not far, take it up first (unless they are
     /// already at hand); shoot or throw from where they stand; at hand,
     /// strike, or hit with what the body has; else after them.
-    pub(super) fn attack(&mut self, cid: i64, target: ActorId, tp: Vec3, d: f32) {
+    pub(super) fn attack(&mut self, cid: i64, target: ActorId, tp: Vec3, d: f32, restrain: bool) {
         let me = ActorId::Npc(cid);
         let Some(n) = self.cast.get(cid) else { return };
-        let (pos, since, held, claws) = (n.a.pos, self.t - n.touched_at, n.a.held, n.species.touch.harms());
+        let (pos, since, held, claws, hands) = (n.a.pos, self.t - n.touched_at, n.a.held, n.species.touch.harms(), n.a.dims.arms);
         let next = |s: &mut Sim, secs: f64| {
             if let Some(n) = s.cast.get_mut(cid) {
                 n.think_at = s.t + secs;
             }
         };
-        let armed = self.armed(me).is_some();
-        if !armed && d > 4.0 {
+        let armed = !restrain && self.armed(me).is_some();
+        if !armed && !restrain && hands && d > 4.0 {
             if let Some((w, wp)) = self.weapon_near(cid, if d < ENGAGE { 8.0 } else { ARM_FROM }) {
                 let mut steps = Vec::new();
                 if held.is_some() {
@@ -421,7 +421,7 @@ impl Sim {
         // At hand: strike, or claw.
         let reach = self.reach_of(me) + self.contact_gap(me, target) + if armed { 0.8 } else { 0.4 };
         // Something that shoots, and the quarry in range: shoot from where it stands.
-        let launch = self.held_tool(me).and_then(|(id, t)| t.launch.filter(|_| self.shots_left(id) != Some(0)));
+        let launch = self.held_tool(me).filter(|_| !restrain).and_then(|(id, t)| t.launch.filter(|_| self.shots_left(id) != Some(0)));
         if let Some(l) = launch {
             let range = (l.speed * l.speed / self.gravity() * 0.5).min(SHOOT_FROM);
             if d > reach && d < range {
@@ -438,7 +438,7 @@ impl Sim {
             }
         }
         // Something that goes off in hand, the quarry a throw away: light it and throw it.
-        if let Some(h) = held.filter(|h| self.burst_of(*h).is_some()) {
+        if let Some(h) = held.filter(|h| !restrain && self.burst_of(*h).is_some()) {
             if d > 5.0 && d < 16.0 {
                 let mut steps = Vec::new();
                 if self.things.get(h).is_some_and(|t| t.shape.fuse_at.is_none()) {

@@ -246,6 +246,15 @@ impl Plans {
     }
 }
 
+/// Whether two sayings of what someone means to do are the one thing: most
+/// of the words that say anything are the same.
+fn same_aim(a: &str, b: &str) -> bool {
+    let words = |s: &str| -> BTreeSet<String> { s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 3).map(|w| w.trim_end_matches('s').to_string()).collect() };
+    let (x, y) = (words(a), words(b));
+    let least = x.len().min(y.len());
+    least > 0 && x.intersection(&y).count() * 10 >= least * 6
+}
+
 fn s(v: &Value, k: &str) -> String {
     v.get(k).and_then(|x| x.as_str()).map(|x| x.trim().to_string()).unwrap_or_default()
 }
@@ -262,9 +271,16 @@ impl Sim {
         }
         let n = self.cast.get(cid)?;
         let (pos, home) = (n.a.pos, n.def.home);
-        // The same thing again, or too much going on: nothing new.
-        let lower = what.to_lowercase();
-        if self.plans.list.iter().any(|p| !matches!(p.status, PlanStatus::Done | PlanStatus::Lapsed) && p.what.to_lowercase() == lower) {
+        // Someone here already means to do this: they join that instead.
+        let folk = self.neighbours(cid);
+        let same = self.plans.list.iter().filter(|p| !matches!(p.status, PlanStatus::Done | PlanStatus::Lapsed) && folk.contains(&p.by)).find(|p| same_aim(&p.what, &what)).map(|p| (p.id, p.status));
+        if let Some((id, status)) = same {
+            if let Some(p) = self.plans.get_mut(id) {
+                p.known.insert(cid);
+            }
+            if status == PlanStatus::Open {
+                self.claim_first(cid, id);
+            }
             return None;
         }
         let here = self.plans.list.iter().filter(|p| !matches!(p.status, PlanStatus::Done | PlanStatus::Lapsed) && self.cast.get(p.by).is_some_and(|o| (o.def.home - home).length() < super::reflect::SETTLEMENT)).count();
@@ -374,7 +390,7 @@ impl Sim {
                     if what.is_empty() {
                         continue;
                     }
-                    TaskKind::Count { what, n: x.get("n").and_then(|n| n.as_u64()).unwrap_or(1).clamp(1, 60) as u32 }
+                    TaskKind::Count { what, n: x.get("n").and_then(|n| n.as_u64()).unwrap_or(1).clamp(1, 14) as u32 }
                 }
                 "gather" => TaskKind::Gather { n: x.get("n").and_then(|n| n.as_u64()).unwrap_or(0).min(200) as u32 },
                 "fight" => {
@@ -845,6 +861,15 @@ impl Sim {
         if p.when.is_some_and(|w| t >= w - LEAD_HOURS * DAY_SECONDS / 24.0) {
             self.tell_near(id, p.by, 60.0);
         }
+        // The hour has come: they make do with whatever got done.
+        if p.when.is_some_and(|w| t >= w) {
+            for (i, x) in p.tasks.iter().enumerate() {
+                if !x.done && matches!(x.kind, TaskKind::Count { .. } | TaskKind::Words | TaskKind::Build { .. }) {
+                    self.plans.finish_task(id, i, t);
+                }
+            }
+        }
+        let Some(p) = self.plans.get(id).cloned() else { return };
         let place = p.place();
         let mut changed = false;
         for (i, x) in p.tasks.iter().enumerate() {

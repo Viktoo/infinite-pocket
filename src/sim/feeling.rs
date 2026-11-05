@@ -21,6 +21,11 @@ const ANGER_DAYS: f64 = 2.0;
 const AWE_DAYS: f64 = 12.0;
 /// Below this nobody acts on it.
 const ANGRY: f32 = 0.2;
+/// Below this they say so, sulk, plan: only past it does anger raise a hand
+/// with nobody thinking for them.
+pub(super) const BLOWS: f32 = 0.45;
+/// Only past this do they go for a weapon, or use the one they hold.
+const WEAPONS: f32 = 0.75;
 /// How far off someone they are angry at moves them to go at them (m).
 const CONFRONT: f32 = 40.0;
 /// Who they care for this little or less isn't worth a word to their planner.
@@ -109,8 +114,9 @@ impl Sim {
         if care <= 0.0 {
             return 0.0;
         }
-        let k = 0.4 + self.brave_of(w);
-        self.social.add_anger(w, by, shock * care * k * 1.6);
+        let own = self.social.rel(w, victim).is_some_and(|r| r.partner || r.family || r.owner.is_some()) || w == victim;
+        let k = (0.4 + self.brave_of(w)) * if own { 2.4 } else { 1.6 };
+        self.social.add_anger(w, by, shock * care * k);
         // A death at someone's hand costs them more than the moment.
         if shock >= 0.4 && w != victim {
             let r = self.social.rel_mut(w, by);
@@ -144,7 +150,7 @@ impl Sim {
             .filter(|o| self.actor(*o).is_some_and(|a| (a.pos - pos).length() < CONFRONT))
             .filter(|o| !(*o == ActorId::Player && self.fallen()))
             .map(|o| (o, self.social.anger(me, o)))
-            .filter(|(o, a)| *a >= ANGRY && self.defiant(me, *o) && !self.had_enough(*o, *a))
+            .filter(|(o, a)| *a >= BLOWS && self.defiant(me, *o) && !self.had_enough(*o, *a))
             .max_by(|a, b| a.1.total_cmp(&b.1))
     }
 
@@ -174,7 +180,9 @@ impl Sim {
             self.say_template(me, "anger", &name);
         }
         self.set_doing(cid, &format!("going at {name}"));
-        self.attack(cid, o, tp, (tp - pos).length());
+        // Fists, until it is past that; the dark's own get whatever is to hand.
+        let restrain = !self.of_the_dark(o) && self.social.anger(me, o) < WEAPONS;
+        self.attack(cid, o, tp, (tp - pos).length(), restrain);
     }
 
     /// A being that isn't made to harm hits with what it has: no sharper
@@ -221,7 +229,7 @@ impl Sim {
     /// doing, and the thinking are asked what they do.
     pub(super) fn moved_by(&mut self, c: i64, victim: ActorId, by: ActorId, died: bool, care: f32) {
         let me = ActorId::Npc(c);
-        if care < TOLD || !self.defiant(me, by) {
+        if care < TOLD || self.social.anger(me, by) < BLOWS || !self.defiant(me, by) {
             return;
         }
         let t = self.t;

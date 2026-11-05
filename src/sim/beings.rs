@@ -583,7 +583,7 @@ impl Sim {
         let diet = self.cast.get(cid)?.species.diet.clone();
         let strength = self.strength(ActorId::Npc(cid));
         let grazes = diet.grazes();
-        let found = self.nearest_matching(p, range, |pr| (pr[P_EDIBLE] > 0.05 && pr[P_MASS] < strength.max(1.0).min(5.0)) || (grazes && grazable(pr)))?;
+        let found = self.nearest_matching(p, range, |pr| (pr[P_EDIBLE] > 0.05 && pr[P_MASS] < strength.max(1.0)) || (grazes && grazable(pr)))?;
         // Not what they found out of their reach a moment ago.
         (!self.shunned(cid, found.1)).then_some(found)
     }
