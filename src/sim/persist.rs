@@ -309,6 +309,9 @@ pub fn load(sim: &mut Sim) {
     if let Some(st) = db.kv_get("sim.incidents").and_then(|j| serde_json::from_str(&j).ok()) {
         sim.incidents = st;
     }
+    if let Some(st) = db.kv_get("sim.ideas").and_then(|j| serde_json::from_str(&j).ok()) {
+        sim.ideas = st;
+    }
     apply_made_ground(sim);
     let goals: Vec<String> = db
         .with(|c| {
@@ -521,5 +524,8 @@ pub fn save(sim: &mut Sim) {
     });
     if let Err(e) = r {
         crate::log::error(format!("saving the live world failed: {e:#}"));
+    }
+    if let Ok(j) = serde_json::to_string(&sim.ideas) {
+        let _ = sim.db.kv_set("sim.ideas", &j);
     }
 }

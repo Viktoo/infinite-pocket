@@ -129,6 +129,9 @@ pub struct Goal {
     /// When their planner was last asked what next (a goal in words).
     #[serde(default)]
     pub tried: f64,
+    /// The idea it stands for (doing it practises that).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idea: Option<u64>,
 }
 
 impl Goal {
@@ -209,7 +212,7 @@ impl Sim {
         self.goals.next = self.goals.next.max(1);
         let id = self.goals.next;
         self.goals.next += 1;
-        let g = Goal { id, owner, want, text: text.trim().to_string(), why: why.trim().to_string(), priority: priority.clamp(0.0, 1.0), deadline, progress: 0.0, status: Status::Open, promised_to, steps: Vec::new(), source, since: t, closed: None, judging: None, every: None, with: None, tried: 0.0 };
+        let g = Goal { id, owner, want, text: text.trim().to_string(), why: why.trim().to_string(), priority: priority.clamp(0.0, 1.0), deadline, progress: 0.0, status: Status::Open, promised_to, steps: Vec::new(), source, since: t, closed: None, judging: None, every: None, with: None, tried: 0.0, idea: None };
         let crosses = g.crosses();
         let name = self.actor_name(ActorId::Npc(owner));
         let line = match promised_to {

@@ -23,6 +23,8 @@ pub mod config;
 pub mod env;
 pub mod exposure;
 pub mod fear;
+pub mod ideas;
+pub mod thoughts;
 pub mod reflect;
 pub mod feeling;
 pub mod footing;
@@ -196,6 +198,8 @@ pub enum Request {
     Create { id: u64, by: ActorId, text: String, target: Vec3, yaw: f32, view: Box<View> },
     /// Two characters talk; the player is close enough to overhear.
     Chat { a: i64, b: i64, context: String },
+    /// A question that is nobody's own: which task, with what in front of it.
+    Think { id: u64, task: String, context: String },
     /// Write a new object type (for spawn() of an unknown name).
     /// `fits`: a layer to be worn on this body.
     BuildType { id: u64, name: String, description: String, size: [f32; 3], props: Vec<(String, f32)>, fits: Option<String> },
@@ -427,6 +431,10 @@ pub struct Sim {
     pub goals: goals::Goals,
     /// What each holds true (see `beliefs`).
     pub beliefs: beliefs::Beliefs,
+    pub ideas: ideas::Ideas,
+    /// Questions out to the LLM, by what they are for.
+    pub thoughts: std::collections::BTreeMap<u64, thoughts::Thought>,
+    pub thought_next: u64,
     /// Which property crossings are news (from the vocabulary).
     pub watch: Arc<Vec<env::Watch>>,
     /// Requests dropped for waiting too long (see `SimConfig::queue_wait`).
@@ -528,6 +536,9 @@ impl Sim {
             incidents: incident::Incidents::default(),
             goals: goals::Goals::default(),
             beliefs: beliefs::Beliefs::default(),
+            ideas: ideas::Ideas::default(),
+            thoughts: Default::default(),
+            thought_next: 0,
             watch: Arc::new(Vec::new()),
             dropped: 0,
             sounds: Vec::new(),
@@ -1032,6 +1043,8 @@ impl Sim {
             self.step_remains();
             self.fade_fear(60.0);
             self.fade_feeling(60.0);
+            self.fade_ideas(60.0);
+            self.found_culture();
         }
         // The first step after loading: who is about at this hour, before anyone is drawn.
         if self.night.was_night.is_none() {

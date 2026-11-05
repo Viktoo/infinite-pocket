@@ -199,6 +199,7 @@ impl Sim {
         let state = SavedState { x: p.x, z: p.z, born: self.t, parents: vec![a, b], lineage, ..Default::default() };
         let id = self.add_being(persona, p, state)?;
         let kid = ActorId::Npc(id);
+        self.raise_on_ideas(id, &[a, b]);
         for parent in [a, b] {
             let r = self.social.rel_mut(kid, ActorId::Npc(parent));
             r.family = true;

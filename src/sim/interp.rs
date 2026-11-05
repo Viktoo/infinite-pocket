@@ -223,6 +223,9 @@ pub struct InterpEffect {
     /// The weather made to change (the traveler's word, this world's magic).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weather: Option<WeatherFx>,
+    /// The craft a character's deed exercises (see `ideas`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub practice: Option<String>,
     /// false for one-off results that should not be reused.
     #[serde(default = "yes")]
     pub cache: bool,
@@ -404,7 +407,7 @@ fn shift(name: &str, d: f32) -> Option<String> {
 /// an answer is named here, so a new kind of effect decides whether it shows.
 fn effect_line(fx: &InterpEffect, moved: Vec<(String, Vec<String>)>) -> Option<String> {
     // The weather shows by itself.
-    let InterpEffect { narration: _, changes: _, cut: _, create: _, remove: _, make: _, reshape: _, ground: _, beings: _, say: _, needs: _, cache: _, weather: _, source: _, being } = fx;
+    let InterpEffect { narration: _, changes: _, cut: _, create: _, remove: _, make: _, reshape: _, ground: _, beings: _, say: _, needs: _, cache: _, weather: _, source: _, practice: _, being } = fx;
     // `changes`, `cut` and the being's needs and feelings are in `moved`.
     // New, removed and reshaped things, new beings and words show by themselves.
     if let Some(b) = being {
@@ -457,7 +460,14 @@ impl Sim {
             Some(t @ (Target::Thing(_) | Target::Cell(_))) => self.part_props(&t).map(|(p, _, _)| self.state_sig(&p)).unwrap_or_default(),
             _ => String::new(),
         };
-        let key = cache_key(who, text, &format!("{held_name}{held_state}"), &format!("{target_name}{target_state}"));
+        let mut key = cache_key(who, text, &format!("{held_name}{held_state}"), &format!("{target_name}{target_state}"));
+        // A master's result isn't a beginner's.
+        if let ActorId::Npc(c) = who {
+            let band = self.skill_band(c, text);
+            if band > 0 {
+                key = format!("{key}|{band}");
+            }
+        }
         let name = self.actor_name(who);
         self.deed_started(who, text, target.as_ref().map(|r| r.target.clone()));
         if let Some(mut fx) = super::persist::cached_interp(&self.db, &key) {
@@ -600,7 +610,11 @@ impl Sim {
                 if let Some(n) = self.cast.get(c) {
                     let pe = &n.def.persona;
                     let about: String = format!("{} {}", pe.personality, pe.goals).chars().take(300).collect();
-                    v["actor_about"] = json!({ "species": n.species.name, "who_they_are": about.trim() });
+                    let mut a = json!({ "species": n.species.name, "who_they_are": about.trim() });
+                    if let Some(k) = self.skills_line(c) {
+                        a["knows"] = json!(k);
+                    }
+                    v["actor_about"] = a;
                 }
                 v["around"] = self.around(m.pos);
             }
@@ -702,6 +716,9 @@ impl Sim {
                 }
                 return (why, None);
             }
+        }
+        if let (ActorId::Npc(c), Some(craft)) = (p.actor, fx.practice.as_deref()) {
+            self.practise(c, craft);
         }
         if let Some(w) = &fx.weather {
             let mut kind = w.kind.clone();

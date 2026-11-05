@@ -61,6 +61,10 @@ pub fn forward(sim: &Sim, brain: &Brain, req: Request) -> bool {
             brain.send(Cmd::Chat { a, b, context });
             true
         }
+        Request::Think { id, task, context } => {
+            brain.send(Cmd::Think { id, task, context });
+            true
+        }
         Request::BuildType { id, name, description, size, props, fits } => {
             brain.send(Cmd::BuildType { id, name, description, size, props, fits });
             true
@@ -125,6 +129,10 @@ pub fn apply(sim: &mut Sim, ev: Event, talk: &mut HashMap<i64, String>) -> bool 
         }
         Event::GestureBuilt { id, result } => {
             sim.on_gesture_built(id, result);
+            true
+        }
+        Event::Thought { id, result } => {
+            sim.on_thought(id, result);
             true
         }
         Event::Dressed { looks } => {

@@ -35,6 +35,8 @@ pub enum Cmd {
     Interpret { id: u64, actor: String, text: String, context: String },
     /// Two characters talk (the player can hear). Answered by `Event::ChatLines`.
     Chat { a: i64, b: i64, context: String },
+    /// A question that is nobody's own (see `sim::thoughts`). Answered by `Event::Thought`.
+    Think { id: u64, task: String, context: String },
     /// Write a new object type. Answered by `Event::TypeBuilt`.
     BuildType { id: u64, name: String, description: String, size: [f32; 3], props: Vec<(String, f32)>, fits: Option<String> },
     /// Write a gesture's pose keyframes. Answered by `Event::GestureBuilt`.
@@ -74,6 +76,7 @@ pub enum Event {
     /// The universe's own properties and rules changed (genesis).
     RulesChanged,
     GestureBuilt { id: u64, result: Result<Value, String> },
+    Thought { id: u64, result: Result<Value, String> },
     /// Looks read for people (by id), to keep with them.
     Dressed { looks: Vec<(i64, crate::world::species::LookMap)> },
     /// How far along genesis or a region is (0..1), for the loading screen.
@@ -234,6 +237,7 @@ impl Brain {
                         Cmd::Chat { a, b, .. } => Some(Event::ChatLines { a, b, lines: vec![] }),
                         Cmd::BuildType { id, .. } | Cmd::EditType { id, .. } | Cmd::SpeciesBody { id, .. } | Cmd::ReshapeBody { id, .. } => Some(Event::TypeBuilt { id, type_id: None }),
                         Cmd::BuildGesture { id, .. } => Some(Event::GestureBuilt { id, result: Err("no LLM".into()) }),
+                        Cmd::Think { id, .. } => Some(Event::Thought { id, result: Err("no LLM".into()) }),
                         _ => None,
                     };
                     if let Some(r) = reply {
@@ -372,6 +376,21 @@ async fn run(ctx: Ctx, cmd: Cmd) {
                 }
             };
             let _ = ctx.events.send(Event::ChatLines { a, b, lines });
+        }
+        Cmd::Think { id, task, context } => {
+            let what = match task.as_str() {
+                "culture" => prompts::CULTURE_TASK,
+                _ => prompts::CULTURE_TASK,
+            };
+            let universe = ctx.universe.read().map(|u| u.clone()).unwrap_or_default();
+            let mut req = Req::new(Role::Decider, format!("{what}\n\nUniverse:\n{universe}"), context);
+            req.max_tokens = 2500;
+            req.effort = Some("low");
+            let result = match ctx.llm.complete(&req, "think").await {
+                Ok(reply) => extract_json(&reply).map_err(|e| e.to_string()),
+                Err(e) => Err(short(&e.to_string())),
+            };
+            let _ = ctx.events.send(Event::Thought { id, result });
         }
         Cmd::BuildGesture { id, name, body } => {
             let (base, task) = match name.split_once('@') {

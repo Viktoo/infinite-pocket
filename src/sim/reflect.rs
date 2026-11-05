@@ -112,6 +112,9 @@ impl Sim {
 
     /// What a decision says about their mind: a habit taken up, a feeling.
     pub fn decision_mind(&mut self, cid: i64, d: &crate::world::characters::Decision) {
+        if let Some(i) = &d.idea {
+            self.decision_idea(cid, i);
+        }
         if let Some(h) = &d.habit {
             self.take_up_habit(cid, h);
         }
@@ -255,8 +258,26 @@ impl Sim {
         }
     }
 
-    /// Something they keep to: for what it is an expression of (see `ideas`).
-    fn practised(&mut self, _owner: i64, _goal: u64) {}
+    /// Something they keep to: whatever idea stands behind it is practised,
+    /// and whoever saw takes a little of it (see `ideas`).
+    fn practised(&mut self, owner: i64, goal: u64) {
+        let id = self.goals.list.iter().find(|g| g.id == goal).and_then(|g| g.idea);
+        let id = id.or_else(|| {
+            let text = self.goals.list.iter().find(|g| g.id == goal).map(|g| g.text.clone())?;
+            let t = self.t;
+            let id = self.ideas.intern(&text, Some(owner), t, false);
+            if self.ideas.conviction(owner, id) < 0.3 {
+                self.ideas.hold(owner, id, 0.4, t, None);
+            }
+            if let Some(g) = self.goals.list.iter_mut().find(|g| g.id == goal) {
+                g.idea = Some(id);
+            }
+            Some(id)
+        });
+        if let Some(id) = id {
+            self.idea_practised(owner, id);
+        }
+    }
 
     fn edit_every(&mut self, id: u64, f: impl FnOnce(&mut super::goals::Goal, &mut Every) -> bool) -> bool {
         let Some(g) = self.goals.list.iter_mut().find(|g| g.id == id) else { return false };

@@ -1110,6 +1110,7 @@ impl Sim {
         // And what each holds true passes on, a little less surely.
         for (x, y) in [(a, b), (b, a)] {
             self.pass_belief(x, y);
+            self.pass_idea(x, y);
         }
         self.social.bond(ActorId::Npc(a), ActorId::Npc(b), 0.03, t);
         self.event("chatted", Some(ActorId::Npc(a)), Some(ActorId::Npc(b).key()), format!("{an} and {bn} talked"), Some(pa), json!({}));

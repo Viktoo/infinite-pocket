@@ -260,3 +260,61 @@ fn the_very_old_die() {
     assert!(s.sim.cast.get(ada).unwrap().dead, "at {} years", s.sim.years(ada));
     assert!(s.sim.things.live().any(|t| t.origin.remains == Some(ada)));
 }
+
+/// What a settlement takes for granted is its own; the next one over never
+/// heard of it. An idea passes in talk (with trust) or by seeing it done, even
+/// among those with no words for it; a rewording grows from it; someone who
+/// distrusts the teller stands against it; unattended, it fades.
+#[test]
+fn ideas_spread_differ_between_places_and_fade() {
+    let w = world_with("ideas", 89, bare());
+    let p = flat_spot(&w, 30.0);
+    let ada = add_char(&w, "Ada", "curious", &["Ben: dear friend", "Cal: enemy"], p);
+    let ben = add_char(&w, "Ben", "curious", &["Ada: dear friend"], p + Vec3::new(5.0, 0.0, 0.0));
+    let cal = add_char(&w, "Cal", "curious", &["Ada: rival, distrust"], p + Vec3::new(0.0, 0.0, 5.0));
+    let far = add_char(&w, "Dov", "curious", &[], p + Vec3::new(400.0, 0.0, 0.0));
+    let mut s = session(&w, 89, None);
+    s.sim.player.pos = p;
+    let (at, there) = (s.sim.cast.get(ada).unwrap().def.home, s.sim.cast.get(far).unwrap().def.home);
+    s.sim.on_culture([at.x, at.z], &serde_json::json!({ "ideas": ["the first catch goes back to the water"] }));
+    s.sim.on_culture([there.x, there.z], &serde_json::json!({ "ideas": ["nothing is owed to the dead"] }));
+    let line = s.sim.culture_line(ben).unwrap_or_default();
+    assert!(line.contains("first catch") && !line.contains("owed to the dead"), "{line}");
+    assert!(s.sim.culture_line(far).unwrap_or_default().contains("owed to the dead"));
+    // Someone comes to think something new.
+    s.sim.decision_idea(ada, &serde_json::json!({ "text": "the hill hears those who ask it at dawn" }));
+    let hill = s.sim.find_idea("the hill hears those who ask it at dawn").unwrap();
+    for _ in 0..3 {
+        s.sim.pass_idea(ada, ben);
+        s.sim.pass_idea(ada, cal);
+    }
+    assert!(s.sim.ideas.conviction(ben, hill) > 0.2, "a friend takes it up: {}", s.sim.ideas.conviction(ben, hill));
+    assert!(s.sim.ideas.conviction(cal, hill) < 0.0, "a rival stands against it: {}", s.sim.ideas.conviction(cal, hill));
+    assert_eq!(s.sim.ideas.conviction(far, hill), 0.0, "nobody over there has heard");
+    // Told on, it changes; the new one remembers where it came from.
+    s.sim.decision_idea(ben, &serde_json::json!({ "text": "the hill answers only those who bring it something", "about": "the hill hears those who ask it" }));
+    let child = s.sim.find_idea("the hill answers only those who bring it something").unwrap();
+    assert_eq!(s.sim.ideas.list[&child].parent, Some(hill));
+    // Seen done, it passes without a word.
+    let silent = s.sim.ideas.conviction(far, hill);
+    s.sim.cast.get_mut(far).unwrap().a.pos = s.sim.cast.get(ada).unwrap().a.pos + Vec3::new(3.0, 0.0, 0.0);
+    s.sim.idea_practised(ada, hill);
+    assert!(s.sim.ideas.conviction(far, hill) > silent, "watching is enough");
+    // Unattended, it goes; a craft practised stays.
+    s.sim.practise(ada, "carpentry");
+    for _ in 0..4 {
+        s.sim.practise(ada, "carpentry");
+        s.sim.practise(ada, "carpentry");
+    }
+    assert!(s.sim.skill_band(ada, "make a stool with carpentry tools") >= 1);
+    assert_eq!(s.sim.skill_band(ben, "make a stool with carpentry tools"), 0);
+    assert!(s.sim.skills_line(ada).unwrap().contains("carpentry"));
+    s.sim.t += crate::render::sky::DAY_SECONDS * 40.0;
+    s.sim.fade_ideas(crate::render::sky::DAY_SECONDS * 40.0);
+    assert_eq!(s.sim.ideas.conviction(ben, child), 0.0, "forgotten");
+    assert!(s.sim.skills_line(ada).unwrap().contains("carpentry"), "the hands remember");
+    // Saved with the world.
+    s.save();
+    let s2 = session(&w, 90, None);
+    assert!(s2.sim.skills_line(ada).unwrap().contains("carpentry"));
+}
