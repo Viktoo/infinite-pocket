@@ -119,6 +119,9 @@ impl Sim {
         if let Some(h) = &d.habit {
             self.take_up_habit(cid, h);
         }
+        if let Some(c) = &d.claim {
+            self.decision_claim(cid, c);
+        }
         if let Some(j) = d.join.as_deref() {
             self.decision_join(cid, j);
         }

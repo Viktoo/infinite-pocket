@@ -172,6 +172,19 @@ pub enum Action {
         #[serde(default)]
         down: Option<bool>,
     },
+    /// Buy a thing from whoever it belongs to (see `claims`).
+    Buy {
+        target: Target,
+        /// In words, when it is owed for rather than paid for.
+        #[serde(default)]
+        pay: Option<String>,
+    },
+    /// Lock what is yours (`open`: unlock it).
+    Lock {
+        target: Target,
+        #[serde(default)]
+        open: bool,
+    },
     /// Go back to the deed a need held up.
     Resume {
         #[serde(default)]
@@ -186,6 +199,8 @@ impl Action {
             Action::Turn { .. } => "turn",
             Action::Goto { .. } => "goto",
             Action::Hold { .. } => "hold",
+            Action::Buy { .. } => "buy",
+            Action::Lock { .. } => "lock",
             Action::Drop => "drop",
             Action::Place { .. } => "place",
             Action::Throw { .. } => "throw",
@@ -572,6 +587,14 @@ impl Sim {
                 Ok(Outcome::ok(format!("{name} heads for {}", the(&r.name))))
             }
             Action::Hold { target } => self.hold(who, &target),
+            Action::Buy { target, pay } => {
+                let out = self.buy(who, &target, pay)?;
+                if let Some(id) = out.thing.filter(|_| self.actor(who).is_some_and(|a| a.held.is_none())) {
+                    let _ = self.hold(who, &Target::Thing(id));
+                }
+                Ok(out)
+            }
+            Action::Lock { target, open } => self.lock(who, &target, open),
             Action::Drop if self.carried_of(who).is_some() => self.set_down(who),
             Action::Drop => {
                 let id = me.held.ok_or(ActErr::Fail("not holding anything".into()))?;
@@ -985,6 +1008,7 @@ impl Sim {
             self.event("grip", Some(who), Some(format!("thing:{id}")), format!("{name} grabs one end of the {}; it needs two", r.name), Some(r.pos), json!({ "mass": mass }));
             return Ok(Outcome::ok(format!("{name} grabs one end of the {} ({mass:.0} kg): it needs a second pair of hands", r.name)).thing(id));
         }
+        self.took(who, id);
         self.event("picked_up", Some(who), Some(format!("thing:{id}")), format!("{name} picked up the {}", r.name), Some(r.pos), json!({}));
         if who != ActorId::Player {
             self.note_near(r.pos, 15.0, Note::Ambient(format!("{} picks up {} {}.", super::physics::cap(&name), article(&r.name), r.name)));
@@ -1406,6 +1430,10 @@ impl Sim {
             t.holder = Some(to);
             t.asleep = false;
             t.dirty = true;
+            // Given by whoever it belonged to, it is theirs now.
+            if t.origin.owner.is_none_or(|o| o == who.code()) {
+                t.origin.owner = Some(to.code());
+            }
         }
         if let Some(a) = self.actor_mut(to) {
             a.held = Some(id);

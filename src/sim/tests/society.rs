@@ -547,3 +547,100 @@ export function color(x, y, z, k) { return rgb(120, 110, 100); }
     assert!(flat > 6.5, "it never got inside: {flat:.1} m");
     assert!(of(&all, "touched").is_empty(), "nor reached them");
 }
+
+/// Whose a thing is matters: taking it unasked is seen and felt, buying it
+/// makes it the buyer's (for what they hold, or owing), and what isn't yours
+/// you can't lock. A claim counts for as many as hold it, and falls as they
+/// stop holding it.
+#[test]
+fn what_is_whose_and_who_is_what() {
+    let w = world_with("claims", 95, bare());
+    let p = flat_spot(&w, 30.0);
+    let door = builtin_id(&w, "door");
+    let d = place(&w, door, p + Vec3::new(0.0, 0.0, -2.0), 0.0);
+    let ola = add_char(&w, "Ola", "kind", &["Ben: friend"], p);
+    let ben = add_char(&w, "Ben", "kind", &["Ola: friend"], p + Vec3::new(2.0, 0.0, 0.0));
+    let cal = add_char(&w, "Cal", "kind", &["Ola: friend"], p + Vec3::new(-2.0, 0.0, 0.0));
+    let mut s = session(&w, 95, None);
+    calm(&mut s);
+    s.sim.t = crate::render::sky::DAY_SECONDS * 1.4;
+    s.sim.player.pos = p + Vec3::new(0.0, 0.0, 60.0);
+    let all = record(&mut s);
+    let stick = s.sim.type_by_name("stick").unwrap().id;
+    let goods = |s: &mut Session, at: Vec3| {
+        let id = s.sim.spawn_thing(stick, at, 0.0, 1.0, Default::default(), true).unwrap();
+        s.sim.things.get_mut(id).unwrap().origin.owner = Some(ActorId::Npc(ola).code());
+        id
+    };
+    // Seen taking what is Ola's: Ola and a friend of hers feel it.
+    let cloak = goods(&mut s, p + Vec3::new(2.0, 0.0, 0.5));
+    let trust = s.sim.social.rel(ActorId::Npc(cal), ActorId::Npc(ben)).map(|r| r.trust).unwrap_or(0.0);
+    s.sim.act(ActorId::Npc(ben), Action::Hold { target: Target::Thing(cloak) }).unwrap();
+    assert!(!of(&all, "took").is_empty());
+    assert!(s.sim.social.anger(ActorId::Npc(ola), ActorId::Npc(ben)) > 0.2, "Ola is angry");
+    assert!(s.sim.social.rel(ActorId::Npc(cal), ActorId::Npc(ben)).unwrap().trust < trust, "Cal saw");
+    s.sim.act(ActorId::Npc(ben), Action::Drop).unwrap();
+    // Asked for, with nothing to pay: it is Cal's, and Cal owes for it.
+    let bowl = goods(&mut s, p + Vec3::new(-2.0, 0.0, 0.5));
+    s.sim.act(ActorId::Npc(cal), Action::Buy { target: Target::Thing(bowl), pay: Some("a day's work".into()) }).unwrap();
+    assert_eq!(s.sim.things.get(bowl).unwrap().origin.owner, Some(ActorId::Npc(cal).code()));
+    assert!(of(&all, "took").len() == 1, "no theft in that");
+    let owed = s.sim.claims.iter().find(|c| c.who == cal && c.word.contains("owes Ola")).expect("a debt");
+    assert!(s.sim.ideas.conviction(ola, owed.idea) > 0.2 && s.sim.ideas.conviction(cal, owed.idea) > 0.2, "both know it");
+    // And someone she has hurt won't get a sale.
+    let another = goods(&mut s, p + Vec3::new(2.0, 0.0, 0.5));
+    assert!(s.sim.act(ActorId::Npc(ben), Action::Buy { target: Target::Thing(another), pay: None }).is_err(), "Ola won't sell to the one who stole from her");
+    // Locked by her, shut to others.
+    s.sim.cast.get_mut(ola).unwrap().a.pos = ground(&w, p.x, p.z - 0.6);
+    s.sim.cast.get_mut(ben).unwrap().a.pos = ground(&w, p.x + 0.4, p.z - 0.6);
+    s.sim.act(ActorId::Npc(ola), Action::Lock { target: Target::Instance(d), open: false }).unwrap();
+    assert!(s.sim.act(ActorId::Npc(ben), Action::Open { target: Target::Instance(d), close: false }).is_err(), "locked to Ben");
+    assert!(s.sim.act(ActorId::Npc(ben), Action::Lock { target: Target::Instance(d), open: true }).is_err(), "not his to unlock");
+    s.sim.act(ActorId::Npc(ola), Action::Open { target: Target::Instance(d), close: false }).expect("open to Ola");
+    // A claim is worth what people hold it to be worth.
+    s.sim.decision_claim(ben, &serde_json::json!({ "who": "Ola", "is": "the one who decides here" }));
+    let c = s.sim.claims.iter().find(|c| c.who == ola && c.word.contains("decides")).unwrap().clone();
+    assert_eq!(s.sim.accepted(&c), (1, 3), "one holds it");
+    s.sim.ideas.hold(ola, c.idea, 0.5, s.sim.t, None);
+    s.sim.ideas.hold(cal, c.idea, 0.5, s.sim.t, None);
+    assert_eq!(s.sim.accepted(&c).0, 3, "all do now");
+    assert!(s.sim.standing_words(ola).unwrap().contains("the one who decides here by 3 of the 3"));
+    assert!(s.sim.decide_context(cal, "x").contains("the one who decides here"), "and everyone is told so");
+    for x in [ben, cal, ola] {
+        s.sim.ideas.hold(x, c.idea, -1.5, s.sim.t, None);
+    }
+    assert_eq!(s.sim.standing(ola), 0.0, "nobody holds it any more, so it is nothing");
+    // Saved with the world.
+    s.save();
+    let s2 = session(&w, 96, None);
+    assert_eq!(s2.sim.claims.len(), s.sim.claims.len());
+    assert_eq!(s2.sim.things.get(bowl).unwrap().origin.owner, Some(ActorId::Npc(cal).code()));
+}
+
+/// A plan with no end comes round every day: someone keeps a stall, day
+/// after day, and that is all that makes it one.
+#[test]
+fn a_plan_with_no_end_comes_round_every_day() {
+    let w = world_with("stall", 97, bare());
+    let p = flat_spot(&w, 30.0);
+    let stall = add_type(&w, &fixture("sims/hut.js").replacen("name: \"wooden hut\"", "name: \"stall\"", 1));
+    place(&w, stall, p + Vec3::new(10.0, 0.0, 0.0), 0.0);
+    let ola = add_char(&w, "Ola", "kind", &[], p);
+    let mut s = session(&w, 97, None);
+    let day = crate::render::sky::DAY_SECONDS;
+    s.sim.t = day * 1.3;
+    s.sim.player.pos = p + Vec3::new(0.0, 0.0, 40.0);
+    let all = record(&mut s);
+    let id = s.sim.start_plan(ola, &serde_json::json!({ "what": "keep a stall", "place": "stall", "standing": true, "tasks": [
+        {"text": "open up", "kind": "gather", "n": 1, "role": "Ola", "every": [8, 16]}
+    ]})).expect("a plan");
+    assert!(s.sim.plans.get(id).unwrap().standing);
+    for d in 1..3 {
+        s.sim.t = day * d as f64 + day * 0.33;
+        let n = of(&all, "task_done").len();
+        assert!(run_until(&mut s, 400.0, |_| of(&all, "task_done").len() > n), "it came round on day {d}");
+    }
+    assert!(s.sim.plans.get(id).unwrap().open(), "and it goes on");
+    let at = s.sim.cast.get(ola).unwrap().a.pos;
+    assert!((at - (p + Vec3::new(10.0, 0.0, 0.0))).length() < 12.0, "Ola is at the stall");
+}

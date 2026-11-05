@@ -36,6 +36,9 @@ pub struct Origin {
     /// Still being built (see `sites`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site: Option<super::sites::Site>,
+    /// Locked (a hinged thing): only its owner opens it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
 }
 
 /// One change to what a thing is (cut, reshaped), and by whom.

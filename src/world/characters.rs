@@ -151,6 +151,9 @@ pub struct Decision {
     /// The words of a plan they take part in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub join: Option<String>,
+    /// That someone is something: {"who", "is"} (see `sim::claims`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim: Option<serde_json::Value>,
     /// Something they have come to think (see `sim::ideas`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idea: Option<serde_json::Value>,

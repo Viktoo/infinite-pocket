@@ -78,6 +78,11 @@ impl Sim {
                 return Err(ActErr::Fail(msg));
             }
         }
+        if self.things.get(id).is_some_and(|t| t.origin.locked && t.origin.owner != Some(who.code())) {
+            let msg = format!("{} is locked", super::actions::the(&r.name));
+            self.note_near(r.pos, 12.0, Note::seen(format!("{}.", super::physics::cap(&msg)), who == ActorId::Player));
+            return Err(ActErr::Fail(msg));
+        }
         let now_open = self.things.get(id).map(|t| t.shape.open_to > 0.5).unwrap_or(false);
         let want = match shut {
             Some(s) => !s,

@@ -824,7 +824,7 @@ impl Sim {
             };
             let was_held_by = replace.and_then(|r| self.things.get(r).and_then(|t| t.holder));
             let made_from: Vec<String> = [p.held, target_thing].into_iter().flatten().map(|i| self.thing_name(i)).collect();
-            let origin = Origin { made_by: Some(self.actor_name(p.actor)), made_from: made_from.clone(), ..Default::default() };
+            let origin = Origin { made_by: Some(self.actor_name(p.actor)), made_from: made_from.clone(), owner: matches!(p.actor, ActorId::Npc(_)).then(|| p.actor.code()), ..Default::default() };
             if let Some(r) = replace {
                 self.release(r);
                 self.things.remove(r);

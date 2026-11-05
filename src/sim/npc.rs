@@ -581,6 +581,8 @@ pub fn parse_step(v: &Value) -> Option<Action> {
         "make" | "build" | "craft" | "create" => "do",
         "hand" | "offer" => "give",
         "put_on" | "dress" | "don" => "wear",
+        "purchase" | "trade_for" => "buy",
+        "unlock" => "lock",
         "mount" | "ride_on" | "climb_on" | "board" | "get_in" | "get_into" | "drive" | "row" | "sail" | "sit_on" | "sit_in" => "ride",
         "sit" | "sit_down" if obj.contains_key("target") || obj.contains_key("on") => "ride",
         "get_down" | "get_off" | "dismount" | "get_out" | "get_up" | "disembark" | "stand_up" | "alight" => "dismount",
@@ -608,6 +610,9 @@ pub fn parse_step(v: &Value) -> Option<Action> {
     }
     if matches!(raw.as_str(), "close" | "shut") {
         obj.insert("close".into(), Value::Bool(true));
+    }
+    if raw == "unlock" {
+        obj.insert("open".into(), Value::Bool(true));
     }
     // "swing at the wolf", "dig here": the held tool is worked on the target.
     let lights = matches!(raw.as_str(), "light" | "ignite" | "set_off" | "pull_pin" | "detonate" | "arm");
@@ -1811,6 +1816,12 @@ impl Sim {
                 notes.push("needs two to carry".into());
             }
             let by = t.origin.made_by.clone().map(|m| format!(", made by {m}")).unwrap_or_default();
+            let by = match t.origin.owner {
+                Some(o) if o == me.code() => format!("{by}, yours"),
+                Some(o) => format!("{by}, {}'s", self.actor_name(ActorId::from_code(o))),
+                None => by,
+            };
+            let by = t.origin.site.as_ref().map(|s| format!("{by}, {:.0}% built", s.progress * 100.0)).unwrap_or(by);
             let tname = if t.origin.remains.is_some() { self.thing_name(id) } else { ty.name().to_string() };
             things.push(format!("{tname} ({:.0} m{}{}{})", (t.pos - pos).length(), if notes.is_empty() { "" } else { ", " }, notes.join(", "), by));
         }
@@ -1848,6 +1859,11 @@ impl Sim {
             }
             if matches!(o, ActorId::Npc(c) if self.person(c) && !self.grown(c)) {
                 rel = format!("a child, {rel}");
+            }
+            if let ActorId::Npc(c) = o {
+                if let Some(w) = self.standing_words(c) {
+                    rel = format!("{rel}, {w}");
+                }
             }
             let doing = match o {
                 ActorId::Npc(c) => self.cast.get(c).map(|x| x.doing.clone()).unwrap_or_default(),

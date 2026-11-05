@@ -25,6 +25,7 @@ pub mod exposure;
 pub mod fear;
 pub mod ideas;
 pub mod plans;
+pub mod claims;
 pub mod sites;
 pub mod thoughts;
 pub mod reflect;
@@ -435,6 +436,7 @@ pub struct Sim {
     pub beliefs: beliefs::Beliefs,
     pub ideas: ideas::Ideas,
     pub plans: plans::Plans,
+    pub claims: Vec<claims::Claim>,
     /// Questions out to the LLM, by what they are for.
     pub thoughts: std::collections::BTreeMap<u64, thoughts::Thought>,
     pub thought_next: u64,
@@ -541,6 +543,7 @@ impl Sim {
             beliefs: beliefs::Beliefs::default(),
             ideas: ideas::Ideas::default(),
             plans: plans::Plans::default(),
+            claims: Vec::new(),
             thoughts: Default::default(),
             thought_next: 0,
             watch: Arc::new(Vec::new()),

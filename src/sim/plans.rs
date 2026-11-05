@@ -463,7 +463,8 @@ impl Sim {
         let anger = self.social.anger(me, by);
         let belief = p.idea.map(|i| self.ideas.conviction(cid, i)).unwrap_or(0.0);
         let sociable = self.cast.get(cid).map(|n| n.traits.sociable).unwrap_or(0.5);
-        care * if care < 0.0 { 2.0 } else { 0.8 } + belief * 0.5 + sociable * 0.2 - anger
+        // Someone a place stands behind is listened to.
+        care * if care < 0.0 { 2.0 } else { 0.8 } + belief * 0.5 + sociable * 0.2 + self.standing(p.by) * 0.4 - anger
     }
 
     /// What of plans they know could be taken up now: (plan, task, score, words).
