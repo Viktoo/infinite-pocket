@@ -568,7 +568,9 @@ impl Sim {
         }
         let old: Vec<(i64, f32)> = self.cast.npcs.iter().filter(|n| n.here() && n.species.mind == Mind::Sapient && !n.species.hostile).map(|n| (n.def.id, n.species.lifespan.unwrap_or(LIFESPAN))).collect();
         for (c, span) in old {
-            let over = self.years(c) as f32 - span;
+            // Whoever a world began old has years in them yet.
+            let start = self.cast.get(c).filter(|n| n.born <= 0.0).map(|n| n.def.persona.age as f32 + 25.0).unwrap_or(0.0);
+            let over = self.years(c) as f32 - span.max(start);
             if over > 0.0 && self.rand() < 0.003 * (1.0 + over) * speed.min(10.0) {
                 self.kill(c, "taken by old age", None);
             }

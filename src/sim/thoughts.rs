@@ -11,7 +11,7 @@ use serde_json::Value;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Thought {
     Culture { at: [f32; 2] },
-    Plan { plan: u64 },
+    Plan { plan: u64, #[serde(default)] again: bool },
     Page { place: usize, day: i64 },
 }
 
@@ -30,7 +30,12 @@ impl Sim {
             Ok(v) => v,
             Err(e) => {
                 crate::log::error(format!("a thought failed: {e}"));
-                if let Thought::Plan { plan } = what {
+                // A garbled answer gets one more go.
+                if let Thought::Plan { plan, again: false } = what {
+                    let context = self.plan_context_for(plan);
+                    let at = self.plans.get(plan).map(|p| p.place()).unwrap_or_default();
+                    self.think(Thought::Plan { plan, again: true }, "plan", context, at);
+                } else if let Thought::Plan { plan, .. } = what {
                     self.lapse(plan, "nobody could say how");
                 }
                 return;
@@ -38,7 +43,7 @@ impl Sim {
         };
         match what {
             Thought::Culture { at } => self.on_culture(at, &v),
-            Thought::Plan { plan } => self.on_plan_written(plan, &v),
+            Thought::Plan { plan, .. } => self.on_plan_written(plan, &v),
             Thought::Page { place, day } => self.on_page(place, day, &v),
         }
     }

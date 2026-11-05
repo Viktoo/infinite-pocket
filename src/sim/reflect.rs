@@ -60,7 +60,7 @@ impl Sim {
                 let since = (t - n.reflected) / DAY_SECONDS;
                 // Spread through the morning, so a village doesn't think all at once.
                 let turn = 6.0 + (n.def.id as f32 * 2.399).sin().abs() * 5.0;
-                (since > REFLECT_GAP && hour >= turn && hour < 20.0) || (n.shaken && since > SHAKEN_GAP)
+                ((since > REFLECT_GAP || n.reflected == 0.0) && hour >= turn && hour < 20.0) || (n.shaken && since > SHAKEN_GAP)
             })
             .map(|n| n.def.id)
             .collect();

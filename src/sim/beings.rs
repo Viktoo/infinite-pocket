@@ -501,7 +501,8 @@ impl Sim {
         let name = self.actor_name(me);
         let pname = self.actor_name(prey);
         let at = self.actor(prey).map(|a| a.pos).unwrap_or_default();
-        if self.cfg.hunting {
+        // Someone's own animal is fed: the chase is the point of it.
+        if self.cfg.hunting && self.owner_of(cid).is_none() {
             if let ActorId::Npc(p) = prey {
                 self.kill(p, &format!("killed by {name}"), Some(me));
             }

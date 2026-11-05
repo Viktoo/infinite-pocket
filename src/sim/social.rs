@@ -663,6 +663,12 @@ impl Sim {
                     self.end_joint(id, "done");
                     return;
                 }
+                // Wandered off, or whoever had it went a long way: no game.
+                let far = [j.a, j.b].iter().all(|w| self.actor(*w).is_some_and(|x| (x.pos - b.pos).length() > 45.0));
+                if far {
+                    self.end_joint(id, "the ball is too far off");
+                    return;
+                }
                 match b.holder {
                     Some(h) if j.has(h) => {
                         let other = j.other(h);

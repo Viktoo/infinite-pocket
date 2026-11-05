@@ -386,7 +386,7 @@ async fn run(ctx: Ctx, cmd: Cmd) {
             };
             let universe = ctx.universe.read().map(|u| u.clone()).unwrap_or_default();
             let mut req = Req::new(Role::Decider, format!("{what}\n\nUniverse:\n{universe}"), context);
-            req.max_tokens = 2500;
+            req.max_tokens = 8000;
             req.effort = Some("low");
             let result = match ctx.llm.complete(&req, "think").await {
                 Ok(reply) => extract_json(&reply).map_err(|e| e.to_string()),

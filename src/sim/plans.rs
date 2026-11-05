@@ -315,7 +315,7 @@ impl Sim {
             self.on_plan_written(id, &reply);
         } else if self.has_llm {
             let context = self.plan_context(id);
-            self.think(super::thoughts::Thought::Plan { plan: id }, "plan", context, pos);
+            self.think(super::thoughts::Thought::Plan { plan: id, again: false }, "plan", context, pos);
         } else {
             self.lapse(id, "nobody could say how");
         }
@@ -339,6 +339,10 @@ impl Sim {
             }
         }
         r
+    }
+
+    pub(super) fn plan_context_for(&mut self, id: u64) -> String {
+        self.plan_context(id)
     }
 
     fn plan_context(&mut self, id: u64) -> String {
