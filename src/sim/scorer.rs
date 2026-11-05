@@ -289,7 +289,7 @@ impl Sim {
         // Animals' own: the hunt, fetching, what is in their mouth.
         if !sapient {
             let chasing = self.cast.get(cid).is_some_and(|n| matches!(n.aim, Aim::Chase(_)));
-            if let Some((prey, pp)) = self.prey_near(me, 60.0) {
+            if let Some((prey, pp)) = self.prey_near(me, 60.0).filter(|_| self.can_hunt(cid)) {
                 let d = (pp - pos).length();
                 let hungry = needs.hunger > 0.5 && needs.fatigue < 0.8;
                 if (chasing || hungry) && d < 1.8 + self.contact_gap(me, prey) {

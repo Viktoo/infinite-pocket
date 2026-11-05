@@ -15,7 +15,7 @@ use crate::world::species::Mind;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// An idea unattended fades by half over about this many game days.
 const FADE_DAYS: f64 = 5.0;
@@ -73,6 +73,17 @@ pub struct Ideas {
     /// Settlements (by a home in them) that were asked what they take for granted.
     #[serde(default)]
     pub founded: Vec<[f32; 2]>,
+}
+
+/// Sayings this alike are one idea; with one someone holds already, this.
+const ALIKE: f32 = 0.65;
+const OWN_ALIKE: f32 = 0.45;
+
+/// How far two sayings say the same, 0..1, by the words that carry weight.
+pub(super) fn alike(a: &str, b: &str) -> f32 {
+    let words = |s: &str| tidy(s).split(' ').filter(|w| w.len() > 3).map(str::to_string).collect::<BTreeSet<String>>();
+    let (a, b) = (words(a), words(b));
+    2.0 * a.intersection(&b).count() as f32 / (a.len() + b.len()).max(1) as f32
 }
 
 fn tidy(s: &str) -> String {
@@ -137,7 +148,13 @@ impl Sim {
                 self.ideas.hold(cid, id, -0.5, t, None);
             }
         }
-        let Some(text) = s("text") else { return };
+        let Some(mut text) = s("text") else { return };
+        // Put another way it is the same idea: anyone's, nearly word for
+        // word, or more loosely one they already hold.
+        let same = self.ideas.list.values().filter(|i| !i.how).map(|i| (alike(&i.text, &text), i)).filter(|(a, i)| *a >= if self.ideas.conviction(cid, i.id) > 0.2 { OWN_ALIKE } else { ALIKE }).max_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, i)) = same {
+            text = i.text.clone();
+        }
         let fresh = self.ideas.list.values().all(|i| tidy(&i.text) != tidy(&text));
         let id = self.ideas.intern(&text, Some(cid), t, false);
         let parent = s("about").and_then(|a| self.find_idea(&a)).filter(|p| *p != id);

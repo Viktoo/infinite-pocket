@@ -83,7 +83,7 @@ impl Sim {
         let what = format!(
             "You stop for a moment and think over your life. What has happened lately? Who matters to you, and how? What do you want and haven't got? What bothers you about this place, or is missing from it? If you could change or add one thing here, what would it be? How far your mind strays from other people's, 0-1: {strange:.1}: the further, the less like anyone else's thoughts.{} Answer with what comes of it, in your own terms for this place, using whichever fit: \"aim\" (something you now mean to bring about), \"habit\" (something you come to do every day), \"idea\" (something you have come to think), \"plan\" (something you mean to get others to do with you), \"feel\" (how you have come to feel about someone), \"bond\", \"claim\". Something real, not nothing, unless truly nothing moves you today. Steps only if you get up and act on it now.\n{}",
             if young { " You are still young." } else { "" },
-            [self.place_line(cid), self.story_line(cid), self.others_line(cid)].into_iter().flatten().collect::<Vec<_>>().join("\n")
+            [self.place_line(cid), self.alone_line(cid), self.story_line(cid), self.others_line(cid)].into_iter().flatten().collect::<Vec<_>>().join("\n")
         );
         let context = self.decide_context(cid, &what);
         self.request_weighted(Request::Decide { cid, event: "reflect".into(), context }, at, 0.8);

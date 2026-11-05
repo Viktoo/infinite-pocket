@@ -20,7 +20,7 @@ use serde_json::json;
 const ANGER_DAYS: f64 = 2.0;
 const AWE_DAYS: f64 = 12.0;
 /// Below this nobody acts on it.
-const ANGRY: f32 = 0.2;
+pub(super) const ANGRY: f32 = 0.2;
 /// Below this they say so, sulk, plan: only past it does anger raise a hand
 /// with nobody thinking for them.
 pub(super) const BLOWS: f32 = 0.45;

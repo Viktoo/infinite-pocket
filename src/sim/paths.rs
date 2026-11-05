@@ -39,6 +39,8 @@ const WAY_LIFE: f64 = 8.0;
 const PASSED: f32 = 0.45;
 /// Nearer than this (m) a body just walks there.
 const STRAIGHT: f32 = 1.2;
+/// Held up this long (s), a body looks for another way.
+const STOPPED: f32 = 0.3;
 /// The room a body keeps from others past touching (m), and how hard it
 /// leans away.
 const ROOM: f32 = 0.3;
@@ -168,11 +170,16 @@ impl Sim {
     /// stairs (see `route`), and round what stands in the way.
     pub fn way_to(&mut self, who: ActorId, dest: Vec3) -> Vec3 {
         let next = self.route(who, dest);
-        let Some(me) = self.actor(who).map(|a| a.pos) else { return next };
-        // Inside, and on the last steps through a doorway or onto a stair,
-        // rooms and levels know the way (`dest` itself may carry no height).
-        let near_turn = next != dest && ((next.y - me.y).abs() > 1.2 || flat(me, next) < 2.5);
-        if near_turn || flat(me, next) < STRAIGHT || self.room_at(me).is_some() || !self.finds_paths(who) {
+        let Some((me, stuck)) = self.actor(who).map(|a| (a.pos, a.stuck > STOPPED)) else { return next };
+        let on_way = self.paths.ways.contains_key(&who);
+        // On the last steps through a doorway or onto a stair, rooms and
+        // levels know the way (`dest` itself may carry no height).
+        let near_turn = next != dest && ((next.y - me.y).abs() > 1.2 || (flat(me, next) < 2.5 && !stuck && !on_way));
+        // Indoors and out of anyone's sight a body walks straight on, until
+        // something stops it (a piano, a table): then it looks for a way
+        // round, and keeps to it.
+        let plain = self.room_at(me).is_some() || self.dist_to_travelers(me) > self.cfg.near;
+        if near_turn || flat(me, next) < STRAIGHT || !self.finds_paths(who) || (plain && !stuck && !on_way) {
             self.paths.ways.remove(&who);
             return next;
         }
@@ -185,6 +192,10 @@ impl Sim {
                 return w.pts.get(w.at).copied().unwrap_or(next);
             }
         }
+        if plain && !stuck {
+            self.paths.ways.remove(&who);
+            return next;
+        }
         match self.find_way(who, me, next) {
             Some(pts) => {
                 let first = pts.first().copied().unwrap_or(next);
@@ -196,14 +207,14 @@ impl Sim {
         }
     }
 
-    /// Whether a body finds its way by the cells: on its feet or afloat
-    /// near a traveler (far off, nobody sees), not diving, flying or climbing.
+    /// Whether a body can find its way by the cells: on its feet or afloat,
+    /// not diving, flying or climbing.
     fn finds_paths(&self, who: ActorId) -> bool {
         let Some(a) = self.actor(who) else { return false };
         if a.dive_to.is_some() || a.alt > 0.3 || a.ladder.is_some() || a.carried() {
             return false;
         }
-        self.capsule(who).needs_water <= 0.0 && self.dist_to_travelers(a.pos) <= self.cfg.near
+        self.capsule(who).needs_water <= 0.0
     }
 
     /// Whether a body could stand at `p` on the ground there (or afloat,

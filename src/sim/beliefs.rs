@@ -9,9 +9,11 @@
 //! whoever only saw it reach them guesses it came from where it came at
 //! them. Gossip passes beliefs on, marked as told and a little less sure
 //! each hop. Honest people pass on what they believe, which can be stale or
-//! a guess: rumours emerge without lies. Only those who mean harm lie (the
-//! night's phantoms): such a teller twists a claim (blames the wrong one),
-//! marked in the row; those who saw it themselves don't take it up.
+//! a guess: rumours emerge without lies. Those who mean harm always lie (the
+//! night's phantoms), and the ungenerous may, to keep blame off themselves or
+//! to put it on someone they are angry at: such a teller twists a claim (blames
+//! the wrong one), marked in the row. Those who saw it themselves don't take it
+//! up, and think less of the teller for it.
 //!
 //! Each mind keeps at most `beliefs_per_mind`: the least important, least
 //! sure and oldest fade first, and a repeat raises sureness instead of
@@ -102,6 +104,9 @@ pub struct Belief {
     /// the world can tell).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub twisted: bool,
+    /// They have caught someone lying about it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub caught: bool,
 }
 
 impl Belief {
@@ -186,12 +191,12 @@ impl Sim {
                     _ => sure >= b.sure,
                 };
                 if better {
-                    *b = Belief { claim, source, sure, importance, t, twisted };
+                    *b = Belief { claim, source, sure, importance, t, twisted, caught: false };
                 }
                 better
             }
             None => {
-                rows.push(Belief { claim, source, sure: sure.clamp(0.0, 1.0), importance, t, twisted });
+                rows.push(Belief { claim, source, sure: sure.clamp(0.0, 1.0), importance, t, twisted, caught: false });
                 // Too many: the least worth keeping fades.
                 if rows.len() > cap {
                     if let Some(i) = rows.iter().enumerate().min_by(|a, b| a.1.keep(t).total_cmp(&b.1.keep(t))).map(|(i, _)| i) {
@@ -308,31 +313,79 @@ impl Sim {
             .filter(|b| !matches!(b.claim, Claim::Where { .. }) || b.importance >= 0.3)
             .filter(|b| theirs.iter().find(|x| x.claim.key() == b.claim.key()).is_none_or(|x| !x.claim.agrees(&b.claim)))
             .max_by(|a, b| (a.importance * a.sure).total_cmp(&(b.importance * b.sure)))
+            // Nothing new to tell: what they did themselves is still on their mind.
+            .or_else(|| self.beliefs.of(teller).iter().find(|b| matches!(&b.claim, Claim::Cause { by: Some(by), .. } if *by == self.actor_name(ActorId::Npc(teller)))))
             .cloned()?;
         let mut claim = pick.claim.clone();
         let mut twisted = pick.twisted;
-        // Only those who mean harm lie: blame someone else.
-        if self.cast.get(teller).is_some_and(|n| n.species.hostile) {
-            if let Claim::Cause { by, .. } = &mut claim {
+        let mut lied = false;
+        if let Claim::Cause { by, .. } = &claim {
+            if self.would_lie(teller, by.as_deref()) {
                 let scapegoat = self.scapegoat(teller, by.as_deref());
                 if scapegoat.is_some() && scapegoat != *by {
-                    *by = scapegoat;
+                    if let Claim::Cause { by, .. } = &mut claim {
+                        *by = scapegoat;
+                    }
                     twisted = true;
+                    lied = true;
                 }
             }
         }
-        // What one saw for oneself isn't talked out of.
+        // What one saw for oneself isn't talked out of, and a liar is seen for one.
         if self.beliefs.get(listener, &claim.key()).is_some_and(|x| x.source == Source::Saw) {
+            if lied && !self.beliefs.get(listener, &claim.key()).is_some_and(|x| x.caught) {
+                self.caught_lying(teller, listener, &claim);
+            }
             return None;
         }
         let sure = pick.sure * HOP;
         let changed = self.believe_twisted(listener, claim.clone(), Source::Told { by: tname }, sure, pick.importance * 0.9, twisted);
+        if changed && lied && !self.cast.get(teller).is_some_and(|n| n.species.hostile) {
+            let b = self.actor_name(ActorId::Npc(listener));
+            let t = self.t;
+            let words = claim.words();
+            if let Some(n) = self.cast.get_mut(teller) {
+                n.hear_news(t, &format!("You told {b} {words}, and that is not how it was."), 0.6);
+            }
+        }
         if changed && twisted {
             let (a, b) = (self.actor_name(ActorId::Npc(teller)), self.actor_name(ActorId::Npc(listener)));
             let at = self.actor(ActorId::Npc(teller)).map(|x| x.pos);
             self.event("rumour", Some(ActorId::Npc(teller)), Some(ActorId::Npc(listener).key()), format!("{a} told {b} {}", claim.words()), at, serde_json::json!({ "belief": claim.key(), "twisted": true }));
         }
         changed.then_some(claim)
+    }
+
+    /// Whether they'd tell it otherwise than they know it: anyone who means
+    /// harm; and, the less generous the likelier, whoever is to blame for it
+    /// themselves or is angry enough at someone to want it on them.
+    fn would_lie(&mut self, teller: i64, by: Option<&str>) -> bool {
+        let Some(n) = self.cast.get(teller) else { return false };
+        if n.species.hostile {
+            return true;
+        }
+        let (own, generous) = (by == Some(n.name()), n.traits.generous);
+        let me = ActorId::Npc(teller);
+        let grudge = self.cast.npcs.iter().any(|o| o.def.id != teller && self.social.anger(me, ActorId::Npc(o.def.id)) > super::feeling::ANGRY);
+        (own || grudge) && self.rand() < 1.0 - generous * 2.0
+    }
+
+    fn caught_lying(&mut self, teller: i64, listener: i64, claim: &Claim) {
+        let (me, them) = (ActorId::Npc(teller), ActorId::Npc(listener));
+        let (a, b) = (self.actor_name(me), self.actor_name(them));
+        let t = self.t;
+        if let Some(row) = self.beliefs.by_holder.get_mut(&listener).and_then(|v| v.iter_mut().find(|x| x.claim.key() == claim.key())) {
+            row.caught = true;
+        }
+        let r = self.social.rel_mut(them, me);
+        r.trust = (r.trust - 0.3).max(-1.0);
+        r.affection = (r.affection - 0.15).max(-1.0);
+        let words = claim.words();
+        if let Some(n) = self.cast.get_mut(listener) {
+            n.hear_news(t, &format!("{a} told you {words}, and you saw otherwise."), 0.6);
+        }
+        let at = self.actor(me).map(|x| x.pos);
+        self.event("caught_lying", Some(me), Some(them.key()), format!("{b} knows {a} lied: {words}"), at, serde_json::json!({ "belief": claim.key() }));
     }
 
     /// Whom a twisted mind blames: the one it likes least among those about

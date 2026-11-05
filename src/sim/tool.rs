@@ -497,6 +497,7 @@ impl Sim {
         // A blow struck lets some of it out.
         if let Some(w) = b.by.filter(|w| *w != o) {
             self.social.add_anger(w, o, -0.15);
+            self.social.struck_at.insert(w.code(), self.t);
         }
         // Whoever dealt it (a blast nobody set off is the world's doing).
         let by = b.by.unwrap_or(o);

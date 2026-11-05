@@ -215,6 +215,8 @@ pub struct Npc {
     pub seen_dead: Vec<i64>,
     /// When fear of someone near last moved them (see `fear`).
     pub feared_at: f64,
+    /// When its last chase began (see `beings`).
+    pub chase_from: f64,
     /// Where something they reached for was out of their reach, and until
     /// when they leave it be (so they look elsewhere, not try again and again).
     pub unreachable: Vec<(Vec3, f64)>,
@@ -435,6 +437,7 @@ impl Cast {
             touched_at: f64::MIN,
             seen_dead: s.seen_dead.clone(),
             feared_at: f64::MIN,
+            chase_from: f64::MIN,
         };
         if let Some(w) = s.work.as_ref() {
             n.restore_work(w);
@@ -1080,8 +1083,11 @@ impl Sim {
                             }
                             None => {
                                 n.detours = 0;
-                                n.plan.clear();
-                                n.think_at = now + 1.0;
+                                // Tired out and no way to bed: down where they are.
+                                if !matches!(n.plan.front(), Some(Action::Sleep)) {
+                                    n.plan.clear();
+                                    n.think_at = now + 1.0;
+                                }
                             }
                         }
                     }
@@ -1184,9 +1190,8 @@ impl Sim {
                     }
                 } else if self.actor(who).is_some_and(|a| !a.crouching) && self.crouch_fits(who, ahead) {
                     self.crouch(who, Some(true));
-                } else if self.actor(who).is_some_and(|a| a.stuck > 0.8) && self.crowd(who, ahead) == Vec3::ZERO {
-                    // Nobody in the way, and still no further: what the way
-                    // went through is shut.
+                } else if self.actor(who).is_some_and(|a| a.stuck > 1.0) {
+                    // Still no further: what the way went through is shut.
                     self.way_blocked(who, ahead);
                 }
             } else if self.actor(who).is_some_and(|a| a.crouching) && self.room_to_stand(who, me) && self.room_to_stand(who, ahead) {
@@ -1886,6 +1891,7 @@ impl Sim {
         let twist = format!("{twist}{}", self.trouble_line(pos).map(|l| format!("\n{l}")).unwrap_or_default());
         let twist = format!("{twist}{}", self.body_line(cid).map(|l| format!("\nOn your own body: {l}.")).unwrap_or_default());
         let twist = format!("{twist}{}", self.goals_line(cid).map(|l| format!("\nYour goals: {l}.")).unwrap_or_default());
+        let twist = format!("{twist}{}", self.on_mind_line(cid).map(|l| format!("\nOn your mind, and not here: {l}.")).unwrap_or_default());
         let twist = format!("{twist}{}", self.beliefs_line(cid).map(|l| format!("\nWhat you believe: {l}.")).unwrap_or_default());
         let twist = format!("{twist}{}", self.plans_line(cid).map(|l| format!("\nWhat you know is afoot: {l}.")).unwrap_or_default());
         let twist = format!("{twist}{}", self.culture_line(cid).map(|l| format!("\n{l}")).unwrap_or_default());

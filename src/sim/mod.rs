@@ -796,7 +796,8 @@ impl Sim {
         let now = self.t;
         let wait = self.cfg.queue_wait as f64;
         let before = self.queue.len();
-        self.queue.retain(|q| now - q.at < wait);
+        // (A thought is waited for: a plan with nobody to write it is lost.)
+        self.queue.retain(|q| now - q.at < wait || matches!(q.req, Request::Think { .. }));
         self.dropped += (before - self.queue.len()) as u64;
         // What matters most goes first; nearer breaks ties.
         self.queue.sort_by(|a, b| (a.dist / (0.25 + a.weight)).total_cmp(&(b.dist / (0.25 + b.weight))));

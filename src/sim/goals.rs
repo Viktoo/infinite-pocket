@@ -555,6 +555,35 @@ impl Sim {
         (!parts.is_empty()).then(|| parts.join("; "))
     }
 
+    /// Who is on someone's mind though out of sight: whoever their goals name,
+    /// then those they feel most for or against. Someone not here is still
+    /// someone they can go to.
+    pub fn on_mind_line(&self, cid: i64) -> Option<String> {
+        const OUT_OF_SIGHT: f32 = 40.0;
+        const FELT: f32 = 0.5;
+        const MOST: usize = 3;
+        let me = ActorId::Npc(cid);
+        let pos = self.cast.get(cid)?.a.pos;
+        let wants: std::collections::BTreeSet<String> = self.goals_of(cid).iter().flat_map(|g| g.text.split(|c: char| !c.is_alphabetic()).map(str::to_lowercase).collect::<Vec<_>>()).collect();
+        let mut minds: Vec<(f32, &str, f32, &str)> = Vec::new();
+        for n in &self.cast.npcs {
+            let c = n.def.id;
+            let d = (n.a.pos - pos).length();
+            if c == cid || d < OUT_OF_SIGHT || !self.person(c) || n.dead {
+                continue;
+            }
+            let named = n.name().split_whitespace().next().is_some_and(|w| wants.contains(&w.to_lowercase()));
+            let o = ActorId::Npc(c);
+            let felt = self.social.rel(me, o).map(|r| r.affection).unwrap_or(0.0).max(self.social.anger(me, o));
+            if named || felt > FELT {
+                minds.push((if named { 2.0 + felt } else { felt }, n.name(), d, n.doing.as_str()));
+            }
+        }
+        minds.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let parts: Vec<String> = minds.into_iter().take(MOST).map(|(_, name, d, doing)| format!("{name} ({d:.0} m off{}{doing})", if doing.is_empty() { "" } else { ", " })).collect();
+        (!parts.is_empty()).then(|| parts.join("; "))
+    }
+
     /// Goals closed lately, for their planner ("you kept your promise to Ola").
     pub fn goals_done_line(&self, cid: i64) -> Option<String> {
         let t = self.t;

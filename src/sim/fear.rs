@@ -29,6 +29,8 @@ const NEAR: f32 = 9.0;
 const FOUND: f32 = 16.0;
 /// Fear moves a being at most this often (s).
 const FEAR_GAP: f64 = 12.0;
+/// How long after a blow someone is still dangerous (s).
+const STILL_DANGEROUS: f64 = DAY_SECONDS / 12.0;
 
 impl Sim {
     /// `victim`'s health went down by `hurt` at `by`'s hand (to nothing, if
@@ -131,8 +133,17 @@ impl Sim {
         }
         let (Some(a), Some(b)) = (self.actor(me), self.actor(o)) else { return 0.0 };
         let d = (a.pos - b.pos).length();
-        let armed = if self.armed(o).is_some() { 1.0 } else { 0.6 };
-        f * armed * (1.0 - 0.5 * (d / NEAR).min(1.0))
+        // What they did stays in mind; it moves the feet only while it could
+        // happen again: lately struck, angry at them, or something in hand.
+        let hot = self.of_the_dark(o) || self.social.struck_at.get(&o.code()).is_some_and(|at| self.t - at < STILL_DANGEROUS) || self.social.anger(o, me) >= super::feeling::BLOWS;
+        let armed = self.armed(o).is_some();
+        let k = match (hot, armed) {
+            (true, true) => 1.0,
+            (true, false) => 0.6,
+            (false, true) => 0.35,
+            (false, false) => return 0.0,
+        };
+        f * k * (1.0 - 0.5 * (d / NEAR).min(1.0))
     }
 
     /// The fear `me` has of `o`, in words for their planner and their talk:

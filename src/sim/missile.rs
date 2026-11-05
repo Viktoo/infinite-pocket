@@ -295,7 +295,7 @@ impl Sim {
         if by == o {
             return false;
         }
-        let (mass, shot, pointed) = (t.mass(), t.shot, t.point_first);
+        let (mass, shot, pointed, aimed) = (t.mass(), t.shot, t.point_first, t.aimed_at);
         let keen = self.keen_of(id) * if pointed { 1.0 } else { 0.3 };
         let omass = self.actor(o).map(|a| a.dims.mass).unwrap_or(70.0);
         let hurt = flight_hurt(mass, speed, keen, omass);
@@ -313,6 +313,14 @@ impl Sim {
             (format!("hit by the {tname} {name} threw"), format!("{name} hit {oname} with the thrown {tname}"), format!("{name} just threw a {tname} at you and hit you. It hurt."))
         };
         let push = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero() * (mass * speed / 70.0).min(0.4);
+        // Meant for someone else, or part of a game: it hurts, but it is
+        // nobody's blow. What they make of it is up to them.
+        let playing = self.social.joint_of(by).is_some_and(|j| j.has(o) && matches!(j.kind, super::social::JointKind::Catch { .. }));
+        if !self.is_missile(id) && (playing || aimed.is_some_and(|a| a != o)) {
+            let told = format!("the {tname} {name} threw hit {oname}");
+            let felt = format!("The {tname} {name} threw hit you by mistake. It hurt a little.");
+            return self.take_blow(Blow { by: None, to: o, hurt, push, how, told, felt, weapon: Some(tname), mass, speed, motion: "thrown" });
+        }
         self.take_blow(Blow { by: Some(by), to: o, hurt, push, how, told, felt, weapon: Some(tname), mass, speed, motion: if shot { "shot" } else { "thrown" } })
     }
 

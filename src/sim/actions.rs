@@ -388,6 +388,15 @@ impl Sim {
 
     /// The nearest thing or person whose name matches (exact names first).
     pub fn find_named(&mut self, name: &str, near: Vec3, from: ActorId) -> Option<Target> {
+        self.find_among(name, near, from, true)
+    }
+
+    /// The same among things alone: a cat called Pumpkin is no pumpkin.
+    fn find_thing_named(&mut self, name: &str, near: Vec3, from: ActorId) -> Option<Target> {
+        self.find_among(name, near, from, false)
+    }
+
+    fn find_among(&mut self, name: &str, near: Vec3, from: ActorId, actors: bool) -> Option<Target> {
         let q = name.trim().trim_start_matches("the ").trim_start_matches("a ").trim_start_matches("an ").to_lowercase();
         if q.is_empty() {
             return None;
@@ -417,7 +426,7 @@ impl Sim {
             }
         };
         for a in self.actor_ids() {
-            if a == from {
+            if a == from || !actors {
                 continue;
             }
             let n = self.actor_name(a);
@@ -643,6 +652,8 @@ impl Sim {
             Action::Eat { target } => {
                 let id = match target {
                     Some(t) => {
+                        let thing = if let Target::Name(n) = &t { self.find_thing_named(n, me.pos, who) } else { None };
+                        let t = thing.unwrap_or(t);
                         let r = self.resolve(&t, who).ok_or_else(|| not_found(&t))?;
                         if me.held.is_none_or(|h| Target::Thing(h) != r.target) {
                             self.reach(who, &r)?;
@@ -927,6 +938,7 @@ impl Sim {
         if let Some(a) = self.actor_mut(who) {
             a.task = Some(task);
             a.asleep = false;
+            a.stuck = 0.0;
         }
     }
 
@@ -999,6 +1011,7 @@ impl Sim {
             t.holder = Some(who);
             t.asleep = false;
             t.thrown_by = None;
+            t.aimed_at = None;
             t.dirty = true;
         }
         if let Some(a) = self.actor_mut(who) {
@@ -1116,6 +1129,7 @@ impl Sim {
         let points = self.keen_of(id) >= 0.3;
         if let Some(t) = self.things.get_mut(id) {
             t.thrown_by = Some((who, self.t));
+            t.aimed_at = target_actor;
             t.spin = if points { 0.0 } else { 4.0 };
             t.through = None;
             t.point_first = points;
@@ -1275,6 +1289,10 @@ impl Sim {
             Some(t) if t.distance > 3.0 && t.distance < 30.0 => Vec3::new(t.x, t.y, t.z),
             _ => Vec3::new(ahead.x, self.snap.terrain.height(ahead.x, ahead.z), ahead.z),
         };
+        // Others have made this here, or are at it: it doesn't need making twice.
+        if matches!(who, ActorId::Npc(_)) && self.being_made(&text, target) {
+            return Ok(Outcome::ok(format!("{name} sees {text} is in hand")));
+        }
         let req = Request::Create { id, by: who, text: text.clone(), target, yaw: aim.yaw, view: Box::new(view) };
         if who == ActorId::Player {
             self.request_now(req);
@@ -1285,6 +1303,15 @@ impl Sim {
         self.made_one(who, &text);
         self.event("create", Some(who), None, format!("{name} sets out to make {text}"), Some(me.pos), json!({ "text": text, "id": id }));
         Ok(Outcome { ok: true, msg: format!("{name} starts making {text}"), pending: Some(id), thing: None })
+    }
+
+    /// Whether something in about these words stands here, or is on its way.
+    fn being_made(&self, text: &str, at: Vec3) -> bool {
+        const NEAR: f32 = 30.0;
+        const SAME: f32 = 0.7;
+        let same = |words: &str, there: Vec3| (there - at).length() < NEAR && super::ideas::alike(words, text) >= SAME;
+        self.interp.creating.values().any(|c| same(&c.2, c.3))
+            || self.interp.made_words.iter().any(|(words, there, made)| same(words, *there) && made.iter().any(|i| self.things.by_instance.contains_key(i) || self.snap.instances.iter().any(|p| p.id == *i)))
     }
 
     /// Where `who` stands and looks right now.
@@ -1427,7 +1454,8 @@ impl Sim {
         let name = self.actor_name(who);
         let other = self.actor_name(to);
         let tname = self.thing_name(id);
-        if self.actor(to).is_some_and(|a| a.held.is_some()) {
+        let full = self.actor(to).and_then(|a| a.held);
+        if full.is_some_and(|h| to == ActorId::Player || self.social.in_joint(h)) {
             return fail(format!("{other}'s hands are full"));
         }
         if let ActorId::Npc(c) = to {
@@ -1435,6 +1463,14 @@ impl Sim {
                 self.event("refused", Some(to), Some(format!("thing:{id}")), format!("{other} wouldn't take the {tname} from {name}"), None, json!({}));
                 return fail(format!("{other} won't take it"));
             }
+        }
+        // Offered something, they set down what they hold to take it.
+        if let Some(h) = full {
+            let at = self.actor(to).map(|a| a.pos);
+            let v = self.actor(to).map(|a| a.forward() * 0.6).unwrap_or_default();
+            let held = self.thing_name(h);
+            self.drop_thing(h, v);
+            self.event("dropped", Some(to), Some(format!("thing:{h}")), format!("{other} put down the {held}"), at, json!({}));
         }
         self.release(id);
         if let Some(t) = self.things.get_mut(id) {

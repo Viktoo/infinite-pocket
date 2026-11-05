@@ -323,6 +323,8 @@ pub struct Interp {
     /// Creations in progress: request id → (who, when, what, where it
     /// will appear: fixed when asked, so it can be marked while it's made).
     pub creating: HashMap<u64, (ActorId, f64, String, glam::Vec3)>,
+    /// What characters made, in whose words and where (instances), this run.
+    pub made_words: Vec<(String, glam::Vec3, Vec<i64>)>,
     pub building: HashMap<u64, PendingBuild>,
     pub building_names: HashMap<String, u64>,
     /// What a deed's story says, held back until the build it waits on is
@@ -487,8 +489,10 @@ impl Sim {
         self.deed_started(who, text, target.as_ref().map(|r| r.target.clone()));
         if let Some(mut fx) = super::persist::cached_interp(&self.db, &key) {
             self.interp.hits += 1;
-            // The story is told of whoever does it now.
+            // The story is told of whoever does it now. What the first one
+            // said was theirs.
             fx.narration = fx.narration.replace("{who}", &name);
+            fx.say = None;
             let p = PendingInterp { actor: who, text: text.to_string(), held, target: target.map(|r| r.target), hit, key, at: self.t, aim: Some(self.aim_of(who)) };
             let (msg, wait) = self.apply_interp(&p, &fx);
             if !fx.builds() {
@@ -668,6 +672,9 @@ impl Sim {
                         // Kept without the doer's name, for whoever does it next.
                         let mut keep = fx.clone();
                         keep.narration = keep.narration.replace(&name, "{who}");
+                        if let Some(first) = name.split_whitespace().next() {
+                            keep.narration = keep.narration.replace(first, "{who}");
+                        }
                         super::persist::cache_interp(&self.db, &p.key, &keep);
                     }
                 }
@@ -1451,7 +1458,10 @@ impl Sim {
 
     /// A creation request finished: `instances` are the new placed objects.
     pub fn on_created(&mut self, id: u64, instances: &[i64]) {
-        let Some((who, _, _, _)) = self.interp.creating.remove(&id) else { return };
+        let Some((who, _, text, target)) = self.interp.creating.remove(&id) else { return };
+        if matches!(who, ActorId::Npc(_)) && !instances.is_empty() {
+            self.interp.made_words.push((text, target, instances.to_vec()));
+        }
         self.deed_landed(who);
         let maker = self.actor_name(who);
         for i in instances {

@@ -779,3 +779,203 @@ fn a_fight_stops_short_of_a_killing() {
     assert!(!s.sim.cast.get(zed).unwrap().dead, "Zed lives");
     assert!(s.sim.social.anger(ActorId::Npc(ada), ActorId::Npc(zed)) < 0.5);
 }
+
+#[test]
+fn what_is_too_heavy_for_two_stays_put_and_nobody_keeps_trying() {
+    let w = world_with("heavy-joint", 91, bare());
+    let p = flat_spot(&w, 30.0);
+    let post = place(&w, add_type(&w, &fixture("physics/sword.js")), p + Vec3::new(1.0, 0.0, 1.0), 0.0);
+    let a = add_char(&w, "Ada", "A worker.", &[], p);
+    let b = add_char(&w, "Bram", "A worker.", &[], p + Vec3::new(2.0, 0.0, 0.0));
+    let mut s = session(&w, 91, None);
+    s.sim.player.pos = p + Vec3::new(200.0, 0.0, 0.0);
+    s.step(0.1);
+    let id = s.sim.liven(&Target::Instance(post)).unwrap();
+    s.sim.things.get_mut(id).unwrap().props[P_MASS] = 2000.0;
+    s.sim.start_joint(crate::sim::social::JointKind::Carry { thing: id, dest: p + Vec3::new(10.0, 0.0, 10.0) }, ActorId::Npc(a), ActorId::Npc(b));
+    s.run(2.0, 0.1);
+    assert!(s.sim.social.joints.is_empty(), "they don't keep at it");
+    assert!(events(&s.sim, "plan_failed").iter().all(|e| !e.text.contains("heavy")));
+}
+
+#[test]
+fn an_idea_put_another_way_is_the_same_idea() {
+    let w = world_with("reworded", 92, bare());
+    let a = add_char(&w, "Ada", "A thinker.", &[], flat_spot(&w, 30.0));
+    let mut s = session(&w, 92, None);
+    let say = |x: &str| serde_json::json!({ "text": x });
+    s.sim.decision_idea(a, &say("A village this quiet ought to have a proper general store that sells honey and apples under one roof, so folk need not walk far for them."));
+    s.sim.decision_idea(a, &say("A quiet village like this should have one general store where honey and apples sit together, so no one walks far for them."));
+    assert_eq!(s.sim.ideas.list.len(), 1, "one idea");
+    s.sim.decision_idea(a, &say("The sea takes what it is owed and a sensible person never argues."));
+    assert_eq!(s.sim.ideas.list.len(), 2, "another is another");
+}
+
+/// Whoever is to blame may say it was someone else, unless they are kind;
+/// a witness isn't taken in, and thinks less of them.
+#[test]
+fn the_guilty_lie_and_witnesses_see_through_it() {
+    let w = world_with("lies", 93, bare());
+    let p = flat_spot(&w, 30.0);
+    let dale = add_char(&w, "Dale", "A shopkeeper.", &[], p);
+    let june = add_char(&w, "June", "A postmistress.", &[], p + Vec3::new(2.0, 0.0, 0.0));
+    let saw = add_char(&w, "Saw", "A neighbour.", &[], p + Vec3::new(4.0, 0.0, 0.0));
+    let _ = add_char(&w, "Zed", "A stranger.", &[], p + Vec3::new(6.0, 0.0, 0.0));
+    let mut s = session(&w, 93, None);
+    s.step(0.1);
+    s.sim.cast.get_mut(dale).unwrap().traits.generous = 0.0;
+    let all = record(&mut s);
+    use crate::sim::beliefs::{Claim, Source};
+    let fire = Claim::Cause { incident: 1, noun: "fire".into(), what: "the lit lamp".into(), by: Some("Dale".into()) };
+    let key = fire.key();
+    s.sim.believe(dale, fire.clone(), Source::Saw, 1.0, 0.9);
+    s.sim.believe(saw, fire.clone(), Source::Saw, 1.0, 0.9);
+    s.sim.pass_belief(dale, june);
+    let told = s.sim.beliefs.get(june, &key).cloned().expect("June heard");
+    assert!(told.twisted && told.claim != fire, "{told:?}");
+    let before = s.sim.social.rel(ActorId::Npc(saw), ActorId::Npc(dale)).map(|r| r.trust).unwrap_or(0.0);
+    s.sim.pass_belief(dale, saw);
+    assert!(s.sim.beliefs.get(saw, &key).is_some_and(|b| b.claim == fire), "the witness keeps what they saw");
+    assert!(s.sim.social.rel(ActorId::Npc(saw), ActorId::Npc(dale)).unwrap().trust < before);
+    assert!(!of(&all, "caught_lying").is_empty());
+}
+
+/// A throw that goes astray hurts, but it is nobody's blow; one that was
+/// meant is.
+#[test]
+fn a_throw_that_goes_astray_is_nobodys_blow() {
+    let w = world_with("stray", 94, bare());
+    let p = flat_spot(&w, 30.0);
+    let box_at = place(&w, add_type(&w, &fixture("physics/crate.js")), p + Vec3::new(1.0, 0.0, 1.0), 0.0);
+    let a = ActorId::Npc(add_char(&w, "Anna", "A girl.", &[], p));
+    let b = ActorId::Npc(add_char(&w, "Nico", "A boy.", &[], p + Vec3::new(6.0, 0.0, 0.0)));
+    let c = ActorId::Npc(add_char(&w, "Enzo", "A porter.", &[], p + Vec3::new(3.0, 0.0, 0.0)));
+    let mut s = session(&w, 94, None);
+    s.step(0.1);
+    let id = s.sim.liven(&Target::Instance(box_at)).unwrap();
+    let t = s.sim.t;
+    let th = s.sim.things.get_mut(id).unwrap();
+    th.props[P_MASS] = 5.0;
+    th.thrown_by = Some((a, t));
+    th.aimed_at = Some(b);
+    s.sim.flying_hit(id, c, 8.0, Vec3::X);
+    assert_eq!(s.sim.social.anger(c, a), 0.0);
+    assert_eq!(s.sim.social.fear(c, a), 0.0);
+    s.sim.things.get_mut(id).unwrap().aimed_at = Some(c);
+    s.sim.flying_hit(id, c, 8.0, Vec3::X);
+    assert!(s.sim.social.anger(c, a) > 0.0, "this one was meant");
+}
+
+/// Two who ask each other at once carry it once, and nobody else takes hold.
+#[test]
+fn one_load_one_pair() {
+    let w = world_with("one-load", 95, bare());
+    let p = flat_spot(&w, 30.0);
+    let box_at = place(&w, add_type(&w, &fixture("physics/crate.js")), p + Vec3::new(1.0, 0.0, 1.0), 0.0);
+    let [a, b, c, d] = ["Ada", "Bram", "Cleo", "Dan"].map(|n| ActorId::Npc(add_char(&w, n, "A worker.", &[], p)));
+    let mut s = session(&w, 95, None);
+    s.step(0.1);
+    let id = s.sim.liven(&Target::Instance(box_at)).unwrap();
+    let th = s.sim.things.get_mut(id).unwrap();
+    th.props[P_MASS] = 300.0;
+    th.anchored = false;
+    s.sim.propose(a, b, "carry", Some(id)).unwrap();
+    s.sim.propose(b, a, "carry", Some(id)).unwrap();
+    s.sim.answer(b, Some(a), true).unwrap();
+    s.sim.answer(a, Some(b), true).unwrap();
+    assert_eq!(s.sim.social.joints.len(), 1);
+    assert!(s.sim.propose(c, d, "carry", Some(id)).is_err());
+}
+
+/// Someone who struck once is feared for days, but run from only while it
+/// could happen again.
+#[test]
+fn someone_feared_and_calm_is_not_run_from() {
+    let w = world_with("calm", 96, bare());
+    let p = flat_spot(&w, 30.0);
+    let me = ActorId::Npc(add_char(&w, "Ada", "A neighbour.", &[], p));
+    let o = ActorId::Npc(add_char(&w, "Enzo", "A porter.", &[], p + Vec3::new(2.0, 0.0, 0.0)));
+    let mut s = session(&w, 96, None);
+    s.step(0.1);
+    s.sim.social.add_fear(me, o, 0.8);
+    s.sim.social.struck_at.insert(o.code(), s.sim.t);
+    assert!(s.sim.menace(me, o) > 0.0);
+    s.sim.t += crate::render::sky::DAY_SECONDS / 6.0;
+    assert_eq!(s.sim.menace(me, o), 0.0);
+    assert!(s.sim.social.fear(me, o) > 0.0, "it stays in mind");
+}
+
+/// Something everyone does together is over a while after the first of them
+/// did it, however many never got round to it.
+#[test]
+fn everyones_moment_passes() {
+    let w = world("moment", 91);
+    let c = dry_spot(&w, 8.0, 0.5);
+    let ids: Vec<i64> = (0..5).map(|i| add_char(&w, &format!("P{i}"), "calm", &[], c + Vec3::new(i as f32, 0.0, 3.0))).collect();
+    let mut s = session(&w, 91, None);
+    let id = s.sim.start_plan(ids[0], &serde_json::json!({ "what": "eat together", "place": "here", "tasks": [{ "text": "eat", "role": "everyone", "kind": "act", "steps": [] }, { "text": "clear up", "kind": "words", "after": [0] }] })).expect("a plan");
+    s.run(6.0, 0.1);
+    let (done, claimed) = { let x = &s.sim.plans.get(id).unwrap().tasks[0]; (x.done, x.claimed.len()) };
+    assert!(!done && claimed >= 3, "everyone is in on it: {claimed}");
+    let t = s.sim.t;
+    s.sim.task_done_by(ids[0], id, 0);
+    assert!(!s.sim.plans.get(id).unwrap().tasks[0].done, "one of them isn't everyone");
+    s.sim.t = t + 2.0 * crate::render::sky::DAY_SECONDS / 24.0;
+    s.sim.step_plans();
+    assert!(s.sim.plans.get(id).unwrap().tasks[0].done, "the moment has passed");
+}
+
+/// A cat called Pumpkin is not what they mean by eating a pumpkin.
+#[test]
+fn the_pet_called_what_they_want_to_eat_is_safe() {
+    let w = world_with("pumpkin", 96, bare());
+    let p = flat_spot(&w, 30.0);
+    let crate_at = place(&w, add_type(&w, &fixture("physics/crate.js")), p + Vec3::new(1.0, 0.0, 0.0), 0.0);
+    let walt = ActorId::Npc(add_char(&w, "Walt", "A sailor.", &[], p));
+    add_char(&w, "Crate", "A cat.", &[], p + Vec3::new(0.5, 0.0, 0.0));
+    let mut s = session(&w, 96, None);
+    s.step(0.1);
+    let id = s.sim.liven(&Target::Instance(crate_at)).unwrap();
+    s.sim.things.get_mut(id).unwrap().props[P_EDIBLE] = 1.0;
+    s.sim.act(walt, Action::Eat { target: Some(Target::Name("crate".into())) }).expect("the thing, not the cat");
+}
+
+/// Handed something with their hands full, they put down what they hold.
+#[test]
+fn offered_something_they_set_down_what_they_hold() {
+    let w = world_with("hands", 97, bare());
+    let p = flat_spot(&w, 30.0);
+    let ty = add_type(&w, &fixture("physics/spade.js"));
+    let (one, two) = (place(&w, ty, p + Vec3::new(0.5, 0.0, 0.0), 0.0), place(&w, ty, p + Vec3::new(1.0, 0.0, 0.0), 0.0));
+    let a = ActorId::Npc(add_char(&w, "Rosie", "A baker.", &["Hattie: friend"], p));
+    let b = ActorId::Npc(add_char(&w, "Hattie", "A widow.", &["Rosie: friend"], p + Vec3::new(1.0, 0.0, 0.0)));
+    let mut s = session(&w, 97, None);
+    s.step(0.1);
+    let (x, y) = (s.sim.liven(&Target::Instance(one)).unwrap(), s.sim.liven(&Target::Instance(two)).unwrap());
+    s.sim.act(a, Action::Hold { target: Target::Thing(x) }).unwrap();
+    s.sim.act(b, Action::Hold { target: Target::Thing(y) }).unwrap();
+    let by = s.sim.actor(a).unwrap().pos + Vec3::new(0.8, 0.0, 0.0);
+    s.sim.actor_mut(b).unwrap().pos = by;
+    s.sim.act(a, Action::Give { to: Target::Actor(b) }).expect("she takes it");
+    assert_eq!(s.sim.actor(b).unwrap().held, Some(x));
+    assert_eq!(s.sim.actor(a).unwrap().held, None);
+    assert!(s.sim.things.get(y).unwrap().holder.is_none());
+}
+
+/// Whoever someone means to win over is on their mind, however far off.
+#[test]
+fn who_their_goals_name_is_on_their_mind_out_of_sight() {
+    let w = world_with("mind", 98, bare());
+    let p = flat_spot(&w, 30.0);
+    let clara = add_char(&w, "Clara", "A girl who draws.", &[], p);
+    add_char(&w, "Finn O'Leary", "A fiddler.", &[], p + Vec3::new(80.0, 0.0, 0.0));
+    add_char(&w, "Nell", "An innkeeper.", &[], p + Vec3::new(80.0, 0.0, 5.0));
+    let mut s = session(&w, 98, None);
+    s.step(0.1);
+    assert_eq!(s.sim.on_mind_line(clara), None);
+    use crate::sim::goals::{Source, Want};
+    s.sim.add_goal(clara, Want::Words { text: "win Finn's heart".into() }, "win Finn's heart", "", 0.5, None, None, Source::Persona);
+    let line = s.sim.on_mind_line(clara).expect("Finn");
+    assert!(line.contains("Finn O'Leary") && !line.contains("Nell ("), "{line}");
+    assert!(s.sim.decide_context(clara, "").contains("On your mind"));
+}

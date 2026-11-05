@@ -20,8 +20,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+/// How long something everyone does together lasts from the first who does it (h).
+const MOMENT_HOURS: f64 = 1.5;
 /// Open plans a settlement (by whoever means to do them) carries at most.
 const MAX_OPEN: usize = 5;
+/// How long before someone is asked to lend a hand again (s).
+const ASK_AGAIN: f64 = 120.0;
 /// Word of a plan passes to whoever is this near someone at work on it (m).
 const SEEN: f32 = 15.0;
 /// How long before a set time people start to come (game hours).
@@ -131,6 +135,9 @@ pub struct Task {
     /// The game day it was last done (for one that comes round).
     #[serde(default)]
     pub done_day: f64,
+    /// When the first of them did it.
+    #[serde(default)]
+    pub began: f64,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -429,6 +436,7 @@ impl Sim {
                 done_by: Vec::new(),
                 done: false,
                 done_day: 0.0,
+                began: 0.0,
             });
         }
         if tasks.is_empty() {
@@ -651,7 +659,7 @@ impl Sim {
                 let there: Vec<Target> = have;
                 let place = p.place();
                 let mut best: Option<(f32, Target, f32, bool)> = None;
-                for th in self.things.live().filter(|th| !th.held() && th.worn.is_none()) {
+                for th in self.things.live().filter(|th| !th.held() && th.worn.is_none() && !self.social.in_joint(th.id)) {
                     if there.contains(&Target::Thing(th.id)) || !fits(what, &self.thing_name(th.id)) {
                         continue;
                     }
@@ -689,8 +697,12 @@ impl Sim {
                         steps.extend([Action::Goto { target: Target::Thing(tid), run: false }, Action::Hold { target: Target::Thing(tid) }, Action::Goto { target: Target::Point(slot.to_array()), run: false }, Action::Place { at: slot.to_array() }]);
                         return Some((steps, 0.8 + due, d));
                     }
+                    // Too heavy even for two: it stays where it is.
+                    if mass > strength * 4.0 {
+                        return None;
+                    }
                     // Too heavy for one: someone else in it, or nearest who knows of it.
-                    let other = x.claimed.iter().chain(p.people.iter()).chain(p.known.iter()).copied().filter(|c| *c != cid && self.cast.get(*c).is_some_and(|n| n.here() && !n.a.asleep)).filter(|c| !self.social.busy(ActorId::Npc(*c))).min_by(|a, b| {
+                    let other = x.claimed.iter().chain(p.people.iter()).chain(p.known.iter()).copied().filter(|c| *c != cid && self.cast.get(*c).is_some_and(|n| n.here() && !n.a.asleep)).filter(|c| !self.social.busy(ActorId::Npc(*c)) && self.social.asked_at.get(&(me.code(), ActorId::Npc(*c).code())).is_none_or(|at| t - at > ASK_AGAIN)).min_by(|a, b| {
                         let at = |c: &i64| self.cast.get(*c).map(|n| (n.a.pos - pos).length()).unwrap_or(1e9);
                         at(a).total_cmp(&at(b))
                     })?;
@@ -827,8 +839,14 @@ impl Sim {
 
     /// Someone's goal for a task closed with it done.
     pub(super) fn task_done_by(&mut self, cid: i64, plan: u64, task: usize) {
-        let Some(x) = self.plans.get_mut(plan).and_then(|p| p.tasks.get_mut(task)) else { return };
+        let t = self.t;
+        let Some(p) = self.plans.get_mut(plan) else { return };
+        p.last_work = t;
+        let Some(x) = p.tasks.get_mut(task) else { return };
         if !x.done_by.contains(&cid) {
+            if x.done_by.is_empty() {
+                x.began = t;
+            }
             x.done_by.push(cid);
         }
     }
@@ -919,8 +937,11 @@ impl Sim {
                     on_time && (present >= want || (very_late && present >= 1))
                 }
                 TaskKind::Act { .. } => {
+                    // Most of those in it have, or those who were going to have.
                     let whole = x.role.eq_ignore_ascii_case("everyone");
-                    !x.done_by.is_empty() && (!whole || x.claimed.iter().all(|c| x.done_by.contains(c)))
+                    let most = x.done_by.len() as f32 >= x.claimed.len() as f32 * 0.6;
+                    // Everyone's moment passes, whoever missed it.
+                    !x.done_by.is_empty() && (!whole || most || t - x.began > MOMENT_HOURS * DAY_SECONDS / 24.0)
                 }
                 TaskKind::Fight { against } => {
                     let at = Vec3::new(against[0], 0.0, against[1]);

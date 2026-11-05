@@ -176,6 +176,8 @@ impl Joint {
 
 /// A breath between one speaker's line and the next's.
 const LINE_GAP: f64 = 0.4;
+/// How long two have to get hold of something heavy between them (s).
+const LIFT_SECS: f64 = 45.0;
 
 #[derive(Clone, Debug)]
 pub struct ChatLine {
@@ -200,6 +202,8 @@ pub struct Social {
     pub asked_at: HashMap<(i64, i64), f64>,
     /// Where a heavy thing is wanted, when two come to carry it (see `plans`).
     pub carry_to: HashMap<ThingId, Vec3>,
+    /// When each last struck someone (actor code), for those who fear them.
+    pub struck_at: HashMap<i64, f64>,
 }
 
 fn key(a: ActorId, b: ActorId) -> (i64, i64) {
@@ -250,6 +254,11 @@ impl Social {
 
     pub fn busy(&self, a: ActorId) -> bool {
         self.joints.iter().any(|j| j.has(a))
+    }
+
+    /// Whether two are already at this ball or this load.
+    pub fn in_joint(&self, thing: ThingId) -> bool {
+        self.joints.iter().any(|j| matches!(j.kind, JointKind::Catch { ball: t } | JointKind::Carry { thing: t, .. } if t == thing))
     }
 
     pub fn joint_of(&self, a: ActorId) -> Option<&Joint> {
@@ -382,6 +391,10 @@ impl Sim {
         if matches!(act, Activity::Catch) && thing.is_none() {
             return Err(ActErr::Fail("there is nothing to throw".into()));
         }
+        // One ball, one load, one pair.
+        if let Some(t) = thing.filter(|t| self.social.in_joint(*t) || self.things.get(*t).is_some_and(|x| x.holder.is_some_and(|h| h != from && h != to))) {
+            return Err(ActErr::Fail(format!("the {} is in other hands", self.thing_name(t))));
+        }
         if matches!(act, Activity::Carry) && thing.is_none_or(|t| self.things.get(t).is_none_or(|x| x.mass() <= self.strength(from) || x.anchored)) {
             return Err(ActErr::Fail("carry what? (something too heavy for one)".into()));
         }
@@ -402,13 +415,23 @@ impl Sim {
         Ok(Outcome::ok(format!("{fname} asks {tname} to {what}")))
     }
 
+    /// Anyone but these two within arm's length of the line between them.
+    fn someone_between(&self, from: Vec3, to: Vec3, a: ActorId, b: ActorId) -> bool {
+        let d = to - from;
+        let len = d.length().max(0.1);
+        self.actor_ids().into_iter().filter(|o| *o != a && *o != b).filter_map(|o| self.actor(o).map(|x| x.pos)).any(|p| {
+            let along = (p - from).dot(d) / len;
+            along > 0.0 && along < len && (from + d / len * along - p).length() < 1.0
+        })
+    }
+
     fn find_ball(&mut self, who: ActorId) -> Option<ThingId> {
         let me = self.actor(who)?.clone();
         if let Some(h) = me.held.filter(|h| self.things.get(*h).is_some_and(|t| is_toy(&t.props) || (t.props[P_BOUNCE] >= 0.3 && t.mass() <= 3.0))) {
             return Some(h);
         }
         let (t, _) = self.nearest_matching(me.pos, 25.0, |p| is_toy(p) || (p[P_BOUNCE] >= 0.3 && p[P_MASS] <= 3.0))?;
-        self.liven(&t)
+        self.liven(&t).filter(|b| !self.social.in_joint(*b))
     }
 
     pub fn answer(&mut self, who: ActorId, from: Option<ActorId>, yes: bool) -> Result<Outcome, ActErr> {
@@ -453,7 +476,8 @@ impl Sim {
                 None
             }
         };
-        if let Some(k) = kind {
+        // They asked each other at once: one of them answered first.
+        if let Some(k) = kind.filter(|_| !self.social.busy(p.from) && !self.social.busy(who)) {
             self.start_joint(k, p.from, who);
         }
         if who != ActorId::Player {
@@ -701,6 +725,11 @@ impl Sim {
                             set(self, &|x| x.next = t + 1.0);
                             return;
                         }
+                        // Not through someone standing in the way.
+                        if self.someone_between(hp, op, j.a, j.b) {
+                            set(self, &|x| x.next = t + 1.0);
+                            return;
+                        }
                         if self.rand() < 0.4 {
                             let on = self.actor_name(other);
                             self.say_template(h, "catch", &on);
@@ -714,8 +743,10 @@ impl Sim {
                     }
                     Some(_) => self.end_joint(id, "someone else took the ball"),
                     None => {
-                        // Gone for it a while and still not got it: out of reach.
-                        if j.fetch_from.is_some_and(|f| t - f > 20.0) {
+                        // Gone for it a while and still not got it, or come
+                        // right up to it and it can't be had: out of reach.
+                        let barred = [j.a, j.b].iter().any(|w| matches!(w, ActorId::Npc(c) if self.shunned(*c, b.pos)));
+                        if barred || j.fetch_from.is_some_and(|f| t - f > 20.0) {
                             self.end_joint(id, "the ball is out of reach");
                             return;
                         }
@@ -755,6 +786,18 @@ impl Sim {
                     return;
                 };
                 if j.phase == 0 {
+                    if [j.a, j.b].iter().any(|w| th.mass() > self.strength(*w) * 4.0) {
+                        self.end_joint(id, "it is too heavy");
+                        return;
+                    }
+                    if [th.holder, th.co_holder].into_iter().flatten().any(|h| !j.has(h)) {
+                        self.end_joint(id, "someone else has it");
+                        return;
+                    }
+                    if [j.a, j.b].iter().any(|w| matches!(w, ActorId::Npc(c) if self.shunned(*c, th.pos))) || t - j.started > LIFT_SECS {
+                        self.end_joint(id, "it can't be got at");
+                        return;
+                    }
                     // Both take hold.
                     for who in [j.a, j.b] {
                         let holding = th.holder == Some(who) || th.co_holder == Some(who);
@@ -1164,11 +1207,11 @@ impl Sim {
             None => {
                 let needs = self.cast.get(a).map(|n| n.needs).unwrap_or_default();
                 let line = if needs.hunger > 0.6 {
-                    "I could eat a horse."
+                    ["I could eat a horse.", "Have you eaten yet?", "My stomach is talking."][(k % 3) as usize]
                 } else if needs.fatigue > 0.6 {
-                    "I'm worn through today."
+                    ["I'm worn through today.", "My feet are killing me.", "I could sleep standing."][(k % 3) as usize]
                 } else if needs.fun > 0.7 {
-                    "Nothing ever happens round here."
+                    ["Nothing ever happens round here.", "Same as yesterday.", "Dull old day."][(k % 3) as usize]
                 } else {
                     ["Fine weather for it.", "Quiet day.", "All well at home?", "Busy, busy."][(k % 4) as usize]
                 };

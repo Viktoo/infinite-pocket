@@ -143,6 +143,8 @@ pub struct Thing {
     pub born: f64,
     /// Who last threw it, and when.
     pub thrown_by: Option<(ActorId, f64)>,
+    /// Who it was thrown at, if anyone.
+    pub aimed_at: Option<ActorId>,
     pub rest_t: f32,
     pub in_contact: bool,
     pub removed: bool,
@@ -193,6 +195,7 @@ impl Thing {
             origin: Origin::default(),
             born,
             thrown_by: None,
+            aimed_at: None,
             rest_t: 0.0,
             in_contact: true,
             removed: false,

@@ -378,6 +378,7 @@ impl Sim {
                     t.holder = Some(a);
                     t.asleep = false;
                     t.thrown_by = None;
+                    t.aimed_at = None;
                     t.dirty = true;
                 }
                 if let Some(x) = self.actor_mut(a) {
@@ -765,10 +766,9 @@ impl Sim {
             }
             let dir = (d.normalize_or_zero() + step.normalize_or_zero()).normalize_or_zero();
             if let Some(t) = self.things.get_mut(id) {
-                t.vel = dir * (2.5 + step.length() * 30.0).min(6.0) + Vec3::Y * 1.2;
+                t.vel = dir * (2.5 + step.length() * 30.0).min(3.5) + Vec3::Y * 1.2;
                 t.asleep = false;
                 t.rest_t = 0.0;
-                t.thrown_by = Some((who, self.t));
                 t.dirty = true;
             }
         }

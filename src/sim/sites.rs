@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 /// Anything smaller than this (m) is made in a go.
-const SMALL: f32 = 0.95;
+const SMALL: f32 = 2.0;
 /// How far above its top the cut block reaches, against the shape's size.
 const BIG: f32 = 4.0;
 

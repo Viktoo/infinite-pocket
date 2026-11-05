@@ -661,7 +661,8 @@ same kind of body), live things, rules and minds. It runs in the game, headless 
   met is remembered and a promisee trusts them more; a goal given up costs trust.
 - *Beliefs* (`beliefs.rs`). What each one holds true, how they know (saw, guessed,
   told), how sure, and when. Gossip passes beliefs on a little less sure each hop.
-  Only those who mean harm lie.
+  Those who mean harm lie, and the ungenerous may, about their own blame or someone
+  they are angry at; a witness catches them and trusts them less.
 - *Surprise* (`surprise.rs`). One number for how much something breaks what an
   onlooker thinks can happen. It sets how much they remember and retell it, and whether
   they drop what they are doing.

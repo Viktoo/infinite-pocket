@@ -15,6 +15,10 @@ use serde_json::json;
 const GET_USED: f32 = 0.15;
 /// Used to it: it no longer frightens them.
 const USED_TO: f32 = 0.6;
+/// How long a chase goes on before it is given up (s).
+const CHASE_SECS: f64 = 40.0;
+/// How long before the next one (s).
+const CHASE_REST: f64 = 240.0;
 
 impl Sim {
     /// How much an actor can lift alone (kg): a person's strength, scaled
@@ -347,7 +351,7 @@ impl Sim {
             let keep = if dark {
                 // Whatever's touch harms: everyone keeps away.
                 10.0 + 20.0 * wary
-            } else if self.hunts(o, me) {
+            } else if self.hunts(o, me) && (self.after(o, me) || !self.used_to(me, o)) {
                 (6.0 + 30.0 * wary * ratio).min(60.0)
             } else if spooks {
                 // Prey animals shy from any meat eater, however small.
@@ -369,7 +373,7 @@ impl Sim {
     /// that lives among them and never hunts them.
     pub fn flee(&mut self, cid: i64, from: ActorId, at: Vec3) {
         let me = ActorId::Npc(cid);
-        if !self.hunts(from, me) {
+        if !self.after(from, me) {
             let pos = self.actor(me).map(|a| a.pos).unwrap_or(at);
             let mut herd = vec![me];
             herd.extend(self.kind_near(me, pos, 25.0).into_iter().map(|h| h.0));
@@ -382,7 +386,25 @@ impl Sim {
         self.run_from(cid, &what, Some(from.key()), at);
     }
 
-    /// Used enough to `o` that it no longer frightens `me` (unless it hunts).
+    /// Whether `o` is going after `me` right now.
+    fn after(&self, o: ActorId, me: ActorId) -> bool {
+        matches!(o, ActorId::Npc(c) if self.cast.get(c).is_some_and(|n| n.aim == super::npc::Aim::Chase(me)))
+    }
+
+    /// Whether it has the wind for a chase: one goes on so long, and then it
+    /// is a while before the next.
+    pub(super) fn can_hunt(&self, cid: i64) -> bool {
+        self.cast.get(cid).is_some_and(|n| {
+            let since = self.t - n.chase_from;
+            if matches!(n.aim, super::npc::Aim::Chase(_)) {
+                since < CHASE_SECS
+            } else {
+                since > CHASE_SECS + CHASE_REST
+            }
+        })
+    }
+
+    /// Used enough to `o` that it no longer frightens `me` (unless it comes after them).
     fn used_to(&self, me: ActorId, o: ActorId) -> bool {
         self.social.rel(me, o).is_some_and(|r| r.familiarity >= USED_TO)
     }
@@ -475,13 +497,23 @@ impl Sim {
             }
         }
         let pname = self.actor_name(prey);
+        // It looks again as it runs: only the start of it is news.
+        let fresh = !self.after(me, prey);
         for h in &hunters {
             let ActorId::Npc(c) = *h else { continue };
+            let already = self.after(*h, prey);
             self.plan(*h, vec![Action::Goto { target: Target::Actor(prey), run: true }], &format!("hunt {pname}"), false);
             self.set_aim(c, super::npc::Aim::Chase(prey), &format!("chasing {pname}"));
+            let t = self.t;
             if let Some(n) = self.cast.get_mut(c) {
-                n.think_at = self.t + 1.0;
+                n.think_at = t + 1.0;
+                if !already {
+                    n.chase_from = t;
+                }
             }
+        }
+        if !fresh {
+            return;
         }
         if let ActorId::Npc(p) = prey {
             if let Some(n) = self.cast.get_mut(p) {
@@ -515,6 +547,7 @@ impl Sim {
             if let Some(n) = self.cast.get_mut(cid) {
                 n.needs.hunger = (n.needs.hunger - 0.25).max(0.0);
                 n.needs.fatigue = (n.needs.fatigue + 0.3).min(1.0);
+                n.chase_from = self.t - CHASE_SECS;
             }
             self.event("gave_up", Some(me), Some(prey.key()), format!("{name} gives up the chase after {pname}"), Some(at), json!({}));
         }

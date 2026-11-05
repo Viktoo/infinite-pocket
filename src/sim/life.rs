@@ -372,6 +372,20 @@ impl Sim {
         !self.social.rel(ActorId::Npc(a), ActorId::Npc(b)).is_some_and(|r| r.family && !r.partner)
     }
 
+    /// Someone grown who shares their life with nobody knows it, and knows who
+    /// else here doesn't.
+    pub(super) fn alone_line(&self, cid: i64) -> Option<String> {
+        let single = |c: i64| !self.social.rels.iter().any(|((x, y), r)| r.partner && (*x == ActorId::Npc(c).code() || *y == ActorId::Npc(c).code()));
+        if !self.grown(cid) || !self.person(cid) || !single(cid) {
+            return None;
+        }
+        let me = ActorId::Npc(cid);
+        let mut others: Vec<(f32, String)> = self.neighbours(cid).into_iter().filter(|o| self.may_bond(cid, *o) && single(*o)).filter_map(|o| Some((self.social.rel(me, ActorId::Npc(o)).map(|r| r.affection).unwrap_or(0.0), self.cast.get(o)?.name().to_string()))).collect();
+        others.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let names: Vec<String> = others.into_iter().take(5).map(|x| x.1).collect();
+        Some(if names.is_empty() { "You share your life with nobody.".to_string() } else { format!("You share your life with nobody, and that may suit you or it may not. Nor do: {}. If one of them is on your mind, nobody will ask for you (\"bond\").", names.join(", ")) })
+    }
+
     /// What a decision says about bonds: {"with": name} to ask or to answer
     /// yes, {"end": name} to part.
     pub fn decision_bond(&mut self, cid: i64, v: &serde_json::Value) {
