@@ -12,6 +12,7 @@ use serde_json::Value;
 pub enum Thought {
     Culture { at: [f32; 2] },
     Plan { plan: u64 },
+    Page { place: usize, day: i64 },
 }
 
 impl Sim {
@@ -38,6 +39,7 @@ impl Sim {
         match what {
             Thought::Culture { at } => self.on_culture(at, &v),
             Thought::Plan { plan } => self.on_plan_written(plan, &v),
+            Thought::Page { place, day } => self.on_page(place, day, &v),
         }
     }
 }

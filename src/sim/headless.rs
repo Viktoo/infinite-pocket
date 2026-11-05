@@ -375,6 +375,22 @@ pub struct Emergence {
     pub pressing: BTreeMap<String, usize>,
     /// What the stuck were doing.
     pub stuck_doing: BTreeMap<String, usize>,
+    /// Plans set out and carried through, and how many people each drew.
+    pub plans_started: u64,
+    pub plans_done: u64,
+    pub people_per_plan: f32,
+    /// Ideas more than half of a settlement hold, and ideas held in one
+    /// settlement and not another.
+    pub ideas_widely_held: usize,
+    pub ideas_differ: usize,
+    /// Things built over time and finished; bonds, deaths; habits kept;
+    /// claims most of a place holds; pages written.
+    pub sites_done: u64,
+    pub bonds: u64,
+    pub deaths: u64,
+    pub habits_kept: u64,
+    pub claims_accepted: usize,
+    pub pages: usize,
 }
 
 /// The longest run of events where each follows the last within 15 s and
@@ -456,7 +472,34 @@ pub fn emergence(sim: &Sim, events: &[SimEvent], hours: f32, hour_ago: &HashMap<
     for n in &stuck_ones {
         *stuck_doing.entry(format!("{}: {}", n.species.name, n.doing)).or_default() += 1;
     }
-    Emergence { kinds_per_day, chains_3plus: stories(events), with_cause, goals_crossing, needs_met: if all == 0 { 1.0 } else { met as f32 / all as f32 }, stuck: stuck_ones.len(), beliefs_differ: sim.beliefs.disagreements(), belief_rows: sim.beliefs.total(), beliefs_most: sim.beliefs.most(), pressing, stuck_doing }
+    let count = |k: &str| events.iter().filter(|e| e.kind == k).count() as u64;
+    let done: Vec<&super::plans::Plan> = sim.plans.list.iter().filter(|p| !p.people.is_empty()).collect();
+    let people_per_plan = if done.is_empty() { 0.0 } else { done.iter().map(|p| p.people.len()).sum::<usize>() as f32 / done.len() as f32 };
+    // What is held by most of a place, and whether every place holds it.
+    let mut wide: std::collections::BTreeSet<u64> = Default::default();
+    let mut some_place: BTreeMap<u64, usize> = BTreeMap::new();
+    let places = sim.chronicle.places.len();
+    for i in 0..places {
+        let folk = sim.people_of(i);
+        let mut k: BTreeMap<u64, usize> = BTreeMap::new();
+        for c in &folk {
+            for h in sim.ideas.held.get(c).into_iter().flatten().filter(|h| h.c > 0.2) {
+                *k.entry(h.id).or_default() += 1;
+            }
+        }
+        for (id, n) in k {
+            if n * 2 > folk.len() {
+                wide.insert(id);
+                *some_place.entry(id).or_default() += 1;
+            }
+        }
+    }
+    let differ = if places > 1 { some_place.values().filter(|n| **n < places).count() } else { 0 };
+    let claims_accepted = sim.claims.iter().filter(|c| {
+        let (y, n) = sim.accepted(c);
+        y * 2 > n
+    }).count();
+    Emergence { kinds_per_day, chains_3plus: stories(events), with_cause, goals_crossing, needs_met: if all == 0 { 1.0 } else { met as f32 / all as f32 }, stuck: stuck_ones.len(), beliefs_differ: sim.beliefs.disagreements(), belief_rows: sim.beliefs.total(), beliefs_most: sim.beliefs.most(), pressing, stuck_doing, plans_started: count("plan_started"), plans_done: count("plan_done"), people_per_plan, ideas_widely_held: wide.len(), ideas_differ: differ, sites_done: count("site_done"), bonds: count("bonded"), deaths: count("died"), habits_kept: count("habit_kept"), claims_accepted, pages: sim.chronicle.places.iter().map(|p| p.pages.len()).sum() }
 }
 
 pub fn metrics(sim: &Sim, events: &[SimEvent], hours: f32, start_pos: &HashMap<i64, Vec3>, start_rels: &BTreeMap<(i64, i64), f32>, hour_ago: &HashMap<i64, Vec3>) -> Metrics {
@@ -838,6 +881,35 @@ pub fn look_around(sim: &mut Sim, who: ActorId) -> Value {
 }
 
 // ------------------------------------------------------------ pocket inspect
+
+/// `pocket chronicle FILE`: what has happened in a world, place by place,
+/// and what its people hold, are doing and are held to be.
+pub fn chronicle_cli(args: &[String]) -> Result<()> {
+    let file = args.first().context("usage: pocket chronicle FILE")?;
+    let db = Db::open(&scratch_copy(Path::new(file))?)?;
+    let s = Session::with_db(db, Some(0), None)?;
+    let sim = &s.sim;
+    let mut sim_places: Vec<(usize, Vec<i64>)> = (0..sim.chronicle.places.len()).map(|i| (i, sim.people_of(i))).collect();
+    sim_places.sort_by_key(|x| std::cmp::Reverse(x.1.len()));
+    for (i, folk) in sim_places {
+        let p = &sim.chronicle.places[i];
+        println!("\n== {} ({} people, at {:.0}, {:.0})", if p.name.is_empty() { "unnamed place" } else { &p.name }, folk.len(), p.at[0], p.at[1]);
+        if let Some(c) = folk.first().and_then(|c| sim.culture_line(*c)) {
+            println!("{c}");
+        }
+        for pg in &p.pages {
+            println!("day {}: {}", pg.day, pg.text);
+        }
+        for pl in sim.plans.list.iter().filter(|x| folk.contains(&x.by)) {
+            println!("plan ({:?}): {} [{}]", pl.status, pl.what, pl.tasks.iter().map(|x| format!("{}{}", if x.done { "done: " } else { "" }, x.text)).collect::<Vec<_>>().join("; "));
+        }
+        for c in sim.claims.iter().filter(|c| folk.contains(&c.who)) {
+            let (y, n) = sim.accepted(c);
+            println!("{} is {} ({y} of {n})", sim.actor_name(ActorId::Npc(c.who)), c.word);
+        }
+    }
+    Ok(())
+}
 
 pub fn inspect_cli(args: &[String]) -> Result<()> {
     let file = args.first().context("usage: pocket inspect FILE <player|npc:ID|thing:ID|instance:ID|cell:X,Z|name> | --look [--as WHO]")?;

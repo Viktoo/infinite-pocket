@@ -318,6 +318,9 @@ pub fn load(sim: &mut Sim) {
     if let Some(st) = db.kv_get("sim.claims").and_then(|j| serde_json::from_str(&j).ok()) {
         sim.claims = st;
     }
+    if let Some(st) = db.kv_get("sim.chronicle").and_then(|j| serde_json::from_str(&j).ok()) {
+        sim.chronicle = st;
+    }
     apply_made_ground(sim);
     let goals: Vec<String> = db
         .with(|c| {
@@ -539,5 +542,8 @@ pub fn save(sim: &mut Sim) {
     }
     if let Ok(j) = serde_json::to_string(&sim.claims) {
         let _ = sim.db.kv_set("sim.claims", &j);
+    }
+    if let Ok(j) = serde_json::to_string(&sim.chronicle) {
+        let _ = sim.db.kv_set("sim.chronicle", &j);
     }
 }

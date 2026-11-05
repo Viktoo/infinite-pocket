@@ -336,6 +336,7 @@ impl Sim {
                 continue;
             }
             self.ideas.founded.push([h.x, h.z]);
+            self.wake_places();
             let folk: Vec<String> = self.neighbours(c).into_iter().take(30).filter_map(|o| self.cast.get(o)).map(|n| format!("{}: {} {}", n.name(), n.def.persona.personality, n.def.persona.goals).chars().take(160).collect()).collect();
             let place = self.place_line(c).unwrap_or_default();
             let context = format!("{place}\nThe people:\n{}\n", folk.join("\n"));
@@ -348,6 +349,10 @@ impl Sim {
         let t = self.t;
         let at = Vec3::new(at[0], 0.0, at[1]);
         let folk: Vec<i64> = self.cast.npcs.iter().filter(|n| self.person(n.def.id) && (n.def.home - at).length() < super::reflect::SETTLEMENT).map(|n| n.def.id).collect();
+        // What they call it.
+        if let (Some(name), Some(i)) = (v.get("name").and_then(|x| x.as_str()).map(str::trim).filter(|n| !n.is_empty()), self.place_of(at)) {
+            self.chronicle.places[i].name = name.chars().take(40).collect();
+        }
         let Some(list) = v.get("ideas").and_then(|x| x.as_array()) else { return };
         for x in list.iter().take(8) {
             let Some(text) = x.as_str().filter(|s| !s.trim().is_empty()) else { continue };

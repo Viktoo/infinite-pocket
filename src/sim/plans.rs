@@ -93,6 +93,9 @@ pub enum TaskKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thing: Option<super::things::ThingId>,
     },
+    /// Go to a place and fight whoever lives there (see `chronicle` for
+    /// when nobody is there to see).
+    Fight { against: [f32; 2] },
     /// Anything else, in words: they work out how.
     Words,
 }
@@ -193,6 +196,10 @@ impl Plan {
     }
 
     /// Whether a task's turn has come.
+    pub fn ready_now(&self, i: usize, t: f64) -> bool {
+        self.ready(i, t)
+    }
+
     fn ready(&self, i: usize, t: f64) -> bool {
         let task = &self.tasks[i];
         if task.done || task.after.iter().any(|a| self.tasks.get(*a).is_some_and(|x| !x.done)) {
@@ -221,6 +228,21 @@ impl Plans {
 
     pub fn get_mut(&mut self, id: u64) -> Option<&mut Plan> {
         self.list.iter_mut().find(|p| p.id == id)
+    }
+
+    /// A task is done, by whoever.
+    pub fn finish_task(&mut self, id: u64, task: usize, t: f64) {
+        let Some(p) = self.get_mut(id) else { return };
+        p.last_work = t;
+        let Some(x) = p.tasks.get_mut(task) else { return };
+        if x.every.is_some() {
+            x.done_day = (t / DAY_SECONDS).floor();
+            x.claimed.clear();
+            x.acting.clear();
+            x.done_by.clear();
+        } else {
+            x.done = true;
+        }
     }
 }
 
@@ -355,6 +377,17 @@ impl Sim {
                     TaskKind::Count { what, n: x.get("n").and_then(|n| n.as_u64()).unwrap_or(1).clamp(1, 60) as u32 }
                 }
                 "gather" => TaskKind::Gather { n: x.get("n").and_then(|n| n.as_u64()).unwrap_or(0).min(200) as u32 },
+                "fight" => {
+                    let name = s(x, "against");
+                    let by_home = self.plans.get(id).and_then(|p| self.cast.get(p.by).map(|n| n.def.home));
+                    let here = by_home.and_then(|h| self.place_of(h));
+                    let there = self.place_named(&name).or_else(|| (0..self.chronicle.places.len()).filter(|i| Some(*i) != here).min_by(|a, b| {
+                        let d = |i: &usize| by_home.map(|h| (self.chronicle.places[*i].centre() - h).length()).unwrap_or(0.0);
+                        d(a).total_cmp(&d(b))
+                    }));
+                    let Some(there) = there else { continue };
+                    TaskKind::Fight { against: self.chronicle.places[there].at }
+                }
                 "build" => TaskKind::Build { what: s(x, "what"), thing: x.get("thing").and_then(|n| n.as_i64()) },
                 "act" => TaskKind::Act { steps: x.get("steps").and_then(|y| y.as_array()).cloned().unwrap_or_default().into_iter().take(8).collect() },
                 _ => TaskKind::Words,
@@ -456,7 +489,7 @@ impl Sim {
 
     /// How much someone would want to take part: what they feel for whoever
     /// means to do it and how they stand on what it stands for.
-    fn willing(&self, cid: i64, p: &Plan) -> f32 {
+    pub(super) fn willing(&self, cid: i64, p: &Plan) -> f32 {
         let me = ActorId::Npc(cid);
         let by = ActorId::Npc(p.by);
         let care = if p.by == cid { 1.0 } else { self.care_for(me, by).min(self.social.affection(me, by) + 0.2) };
@@ -681,6 +714,15 @@ impl Sim {
                 }
                 Some((parsed, 0.9 + due, (p.place() - pos).length() * 0.1))
             }
+            TaskKind::Fight { against } => {
+                let at = Vec3::new(against[0], 0.0, against[1]);
+                let flat = Vec3::new(pos.x, 0.0, pos.z);
+                if (at - flat).length() < 40.0 {
+                    return None;
+                }
+                let there = g(self, at);
+                Some((vec![Action::Goto { target: Target::Point(there.to_array()), run: true }], 1.5 + due, 0.0))
+            }
             TaskKind::Build { what, thing } => {
                 let Some(id) = thing else {
                     // Nothing yet: whoever took it on makes a start.
@@ -851,6 +893,32 @@ impl Sim {
                     let whole = x.role.eq_ignore_ascii_case("everyone");
                     !x.done_by.is_empty() && (!whole || x.claimed.iter().all(|c| x.done_by.contains(c)))
                 }
+                TaskKind::Fight { against } => {
+                    let at = Vec3::new(against[0], 0.0, against[1]);
+                    let Some(foes) = self.place_of(at) else {
+                        self.plans.finish_task(id, i, t);
+                        continue;
+                    };
+                    // Whoever has come starts on whoever lives there.
+                    let them = self.people_of(foes);
+                    let come: Vec<i64> = x.claimed.iter().copied().filter(|c| self.cast.get(*c).is_some_and(|n| n.here() && (Vec3::new(n.a.pos.x, 0.0, n.a.pos.z) - at).length() < 45.0)).collect();
+                    if !come.is_empty() {
+                        self.chronicle.places[foes].held_until = t + DAY_SECONDS / 8.0;
+                        for c in &come {
+                            for f in &them {
+                                if self.social.anger(ActorId::Npc(*c), ActorId::Npc(*f)) < 0.5 {
+                                    self.social.add_anger(ActorId::Npc(*c), ActorId::Npc(*f), 0.5);
+                                }
+                            }
+                        }
+                        if let Some(pm) = self.plans.get_mut(id) {
+                            pm.last_work = t;
+                        }
+                    }
+                    let left = them.iter().filter(|f| self.cast.get(**f).is_some_and(|n| n.here() && (Vec3::new(n.a.pos.x, 0.0, n.a.pos.z) - at).length() < 80.0)).count();
+                    let ours = x.claimed.iter().filter(|c| self.cast.get(**c).is_some_and(|n| !n.dead)).count();
+                    (!come.is_empty() && left == 0) || (!x.claimed.is_empty() && ours == 0)
+                }
                 TaskKind::Build { thing, .. } => {
                     let Some(site) = *thing else { continue };
                     let Some(at) = self.things.get(site).map(|th| th.pos) else {
@@ -959,6 +1027,11 @@ impl Sim {
                 }
             }
         }
+    }
+
+    /// (For a place out of sight.)
+    pub(super) fn plan_is_done(&mut self, id: u64) {
+        self.plan_finished(id);
     }
 
     fn plan_finished(&mut self, id: u64) {

@@ -26,6 +26,7 @@ pub mod fear;
 pub mod ideas;
 pub mod plans;
 pub mod claims;
+pub mod chronicle;
 pub mod sites;
 pub mod thoughts;
 pub mod reflect;
@@ -437,6 +438,7 @@ pub struct Sim {
     pub ideas: ideas::Ideas,
     pub plans: plans::Plans,
     pub claims: Vec<claims::Claim>,
+    pub chronicle: chronicle::Chronicle,
     /// Questions out to the LLM, by what they are for.
     pub thoughts: std::collections::BTreeMap<u64, thoughts::Thought>,
     pub thought_next: u64,
@@ -544,6 +546,7 @@ impl Sim {
             ideas: ideas::Ideas::default(),
             plans: plans::Plans::default(),
             claims: Vec::new(),
+            chronicle: chronicle::Chronicle::default(),
             thoughts: Default::default(),
             thought_next: 0,
             watch: Arc::new(Vec::new()),
@@ -1051,6 +1054,7 @@ impl Sim {
             self.fade_fear(60.0);
             self.fade_feeling(60.0);
             self.fade_ideas(60.0);
+            self.step_chronicle();
             self.found_culture();
         }
         // The first step after loading: who is about at this hour, before anyone is drawn.

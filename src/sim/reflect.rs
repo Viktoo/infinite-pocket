@@ -65,7 +65,7 @@ impl Sim {
             .map(|n| n.def.id)
             .collect();
         for c in due {
-            if self.person(c) && self.dist_to_travelers(self.cast.get(c).map(|n| n.a.pos).unwrap_or_default()) <= self.cfg.medium {
+            if self.person(c) && self.cast.get(c).is_some_and(|n| n.place_awake || self.dist_to_travelers(n.a.pos) <= self.cfg.medium) {
                 self.reflect(c);
             }
         }
@@ -83,7 +83,7 @@ impl Sim {
         let what = format!(
             "You stop for a moment and think over your life: what has happened lately, who matters to you and how, what you want and haven't got, what bothers you about this place or is missing from it, what you would change or add, if anything. How far your mind strays from other people's, 0-1: {strange:.1}.{} Say what comes of it (see the optional fields), if anything: most days not much does. Steps only if you get up and act on it now.\n{}",
             if young { " You are still young." } else { "" },
-            self.place_line(cid).unwrap_or_default()
+            [self.place_line(cid), self.story_line(cid), self.others_line(cid)].into_iter().flatten().collect::<Vec<_>>().join("\n")
         );
         let context = self.decide_context(cid, &what);
         self.request_weighted(Request::Decide { cid, event: "reflect".into(), context }, at, 0.8);

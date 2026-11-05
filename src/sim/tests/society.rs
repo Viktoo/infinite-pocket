@@ -644,3 +644,96 @@ fn a_plan_with_no_end_comes_round_every_day() {
     let at = s.sim.cast.get(ola).unwrap().a.pos;
     assert!((at - (p + Vec3::new(10.0, 0.0, 0.0))).length() < 12.0, "Ola is at the stall");
 }
+
+/// A place keeps its story. Out of sight, it goes on: what they set out to
+/// build goes up, and young come, with nobody walking about to do it.
+#[test]
+fn a_place_out_of_sight_goes_on_and_keeps_a_chronicle() {
+    let w = world_with("far", 98, bare());
+    let far = flat_spot(&w, 1500.0);
+    let hut = add_type(&w, &fixture("sims/hut.js"));
+    let h = place(&w, hut, far + Vec3::new(8.0, 0.0, 0.0), 0.0);
+    let ada = add_char(&w, "Ada", "warm", &["Ben: wife"], far);
+    let ben = add_char(&w, "Ben", "warm", &["Ada: husband"], far + Vec3::new(2.0, 0.0, 0.0));
+    let mut s = session(&w, 98, None);
+    let day = crate::render::sky::DAY_SECONDS;
+    s.sim.t = day * 1.3;
+    s.sim.cfg.life_speed = 4.0;
+    s.sim.player.pos = w.spawn;
+    s.sim.wake_places();
+    assert!(!s.sim.chronicle.places.iter().any(|p| p.awake), "nobody near");
+    let site = s.sim.begin_site(ada, h).expect("a site");
+    let plan = s.sim.start_plan(ada, &serde_json::json!({ "what": "raise the hut", "tasks": [{ "text": "work on it", "kind": "build", "what": "wooden hut", "thing": site }] })).unwrap();
+    assert!(s.sim.plans.get(plan).unwrap().open());
+    let from = s.sim.cast.get(ada).unwrap().a.pos;
+    let all = record(&mut s);
+    for _ in 0..(day * 2.0 / 60.0) as usize {
+        s.sim.t += 60.0;
+        s.sim.step_chronicle();
+    }
+    assert!(s.sim.things.get(site).unwrap().origin.site.is_none(), "it was finished, with nobody near");
+    assert!(of(&all, "plan_done").len() == 1);
+    assert!(s.sim.cast.npcs.iter().any(|n| n.parents.contains(&ben)), "and a child came");
+    assert_eq!(s.sim.cast.get(ada).unwrap().a.pos, from, "and nobody walked anywhere");
+    assert!(!s.sim.chronicle.places[0].pages.is_empty(), "written down: {:?}", s.sim.chronicle.places[0].today);
+    assert!(s.sim.chronicle.places[0].pages.iter().any(|p| p.text.contains("raise the hut")), "{:?}", s.sim.chronicle.places[0].pages);
+    // Come back: all of it runs, however far anyone wandered.
+    s.sim.player.pos = far;
+    s.sim.wake_places();
+    assert!(s.sim.cast.get(ada).unwrap().place_awake);
+    s.save();
+    assert!(!session(&w, 99, None).sim.chronicle.places[0].pages.is_empty());
+}
+
+/// One place goes against another. With nobody there to see, numbers tell it:
+/// people die, and nobody forgets. In sight, those who go really go, and
+/// really fight.
+#[test]
+fn two_places_come_to_blows() {
+    let w = world_with("war", 99, bare());
+    let a = flat_spot(&w, 30.0);
+    let b = a + Vec3::new(240.0, 0.0, 0.0);
+    let ours: Vec<i64> = (0..4).map(|i| add_char(&w, &format!("Ash{i}"), "brave and bold", &[], a + Vec3::new(i as f32 * 2.0, 0.0, 0.0))).collect();
+    let theirs: Vec<i64> = (0..4).map(|i| add_char(&w, &format!("Elm{i}"), "brave and bold", &[], ground(&w, b.x + i as f32 * 2.0, b.z))).collect();
+    let day = crate::render::sky::DAY_SECONDS;
+    // Out of sight.
+    let mut s = session(&w, 99, None);
+    s.sim.t = day * 1.33;
+    s.sim.cfg.hunting = true;
+    s.sim.player.pos = a + Vec3::new(0.0, 0.0, 3000.0);
+    s.sim.wake_places();
+    s.sim.chronicle.places[1].name = "Elm".into();
+    let all = record(&mut s);
+    s.sim.start_plan(ours[0], &serde_json::json!({ "what": "go against Elm", "tasks": [{ "text": "go and fight", "kind": "fight", "against": "Elm" }] })).unwrap();
+    for _ in 0..(day * 0.5 / 60.0) as usize {
+        s.sim.t += 60.0;
+        s.sim.step_chronicle();
+    }
+    assert_eq!(of(&all, "battle").len(), 1, "it was fought");
+    assert!(ours.iter().chain(theirs.iter()).any(|c| s.sim.cast.get(*c).unwrap().dead), "people died: {:?} {:?}", of(&all, "battle"), s.sim.chronicle.places.iter().map(|p| (p.at, p.name.clone())).collect::<Vec<_>>());
+    let (x, y) = (ours.iter().find(|c| !s.sim.cast.get(**c).unwrap().dead), theirs.iter().find(|c| !s.sim.cast.get(**c).unwrap().dead));
+    if let (Some(x), Some(y)) = (x, y) {
+        assert!(s.sim.social.anger(ActorId::Npc(*x), ActorId::Npc(*y)) > 0.2, "nobody forgets");
+    }
+    drop(s);
+    // In sight: a fresh world, the same two places.
+    let mut s = session(&w, 100, None);
+    s.sim.t = day * 1.33;
+    s.sim.cfg.hunting = true;
+    s.sim.player.pos = a + Vec3::new(120.0, 0.0, 30.0);
+    for c in ours.iter().chain(theirs.iter()) {
+        let n = s.sim.cast.get_mut(*c).unwrap();
+        n.dead = false;
+    }
+    s.step(0.1);
+    s.sim.wake_places();
+    let all = record(&mut s);
+    let plan = s.sim.start_plan(ours[0], &serde_json::json!({ "what": "go against the next place", "tasks": [{ "text": "go and fight", "kind": "fight", "against": "Elm" }] })).unwrap();
+    for c in &ours[1..] {
+        s.sim.claim(*c, plan, 0);
+    }
+    let hit = run_until(&mut s, 600.0, |_| of(&all, "struck").iter().any(|e| matches!(e.actor, Some(ActorId::Npc(c)) if ours.contains(&c))));
+    assert!(hit, "they went and struck: {:?}", s.sim.cast.get(ours[0]).map(|n| (n.a.pos, n.doing.clone())));
+    assert!(of(&all, "struck").iter().any(|e| matches!(e.actor, Some(ActorId::Npc(c)) if theirs.contains(&c))) || run_until(&mut s, 120.0, |_| of(&all, "struck").iter().any(|e| matches!(e.actor, Some(ActorId::Npc(c)) if theirs.contains(&c)))), "and were struck back");
+    sound(&s);
+}

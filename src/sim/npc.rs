@@ -229,6 +229,8 @@ pub struct Npc {
     /// needs brought to it (see `sites`).
     pub last_craft: Option<String>,
     pub site_needs: Vec<(String, u32)>,
+    /// Their place has someone in range: they run though they are beyond it.
+    pub place_awake: bool,
 }
 
 impl Npc {
@@ -403,6 +405,7 @@ impl Cast {
             court_asked: false,
             last_craft: None,
             site_needs: Vec::new(),
+            place_awake: false,
             mission: None,
             asked_by: None,
             helping: None,
@@ -759,7 +762,7 @@ impl Sim {
             };
             if d <= near {
                 self.npc_tick(cid, dt, true);
-            } else if d <= medium {
+            } else if d <= medium || self.cast.npcs[i].place_awake {
                 let n = &mut self.cast.npcs[i];
                 n.acc += dt;
                 if n.acc >= 1.0 / hz {

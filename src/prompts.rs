@@ -428,7 +428,7 @@ When they fear someone near (they are told how, and what that one holds), act as
 They are told what they could do now, best first: what is really there. Pick from it, or anything else that fits who they are. Keep plans short (1–5 steps), in character, and grounded in what is actually around them. If nothing is worth doing, reply {"goal": "", "steps": []}.
 For an event "player_near", a plan may simply be [{"do": "goto", "target": "the traveler"}] with "say" set, or nothing."#;
 
-pub const CULTURE_TASK: &str = r#"Here is a settlement in a small simulated world: what stands there and who lives there. Say what its people take for granted: the few things nobody here questions, about how to live, what is owed to whom, what is right, what the world is, what they do when something happens to them, how things are done. Write them in their own terms for this place and no other: places differ, and a good deal that people elsewhere take for granted has never occurred to anyone here. Plain sentences. Reply with one JSON object only: {"ideas": ["…", "…"]} (3 to 7)."#;
+pub const CULTURE_TASK: &str = r#"Here is a settlement in a small simulated world: what stands there and who lives there. Say what its people take for granted: the few things nobody here questions, about how to live, what is owed to whom, what is right, what the world is, what they do when something happens to them, how things are done. Write them in their own terms for this place and no other: places differ, and a good deal that people elsewhere take for granted has never occurred to anyone here. Plain sentences. Also say what they call the place. Reply with one JSON object only: {"name": "…", "ideas": ["…", "…"]} (3 to 7 ideas)."#;
 
 pub const PLAN_TASK: &str = r#"Someone in a small simulated world means to do something with others. Write it as tasks that people can really carry out, with what is really around (or can be made), in the order they come. Reply with one JSON object only:
 {"tasks": [ ... ], "standing": false}
@@ -437,8 +437,12 @@ Each task: {"text": "a few words anyone could understand", "role": "" (anyone) |
   "kind": "gather", "n": 0: people come and stand at the place at the time set (0: as many as come; "layout" says how they stand)
   "kind": "act", "steps": [ steps in the planner's language: {"do": "say", "text": "…"}, {"do": "gesture", "kind": "bow"}, {"do": "do", "text": "hang lanterns on the gazebo"}, {"do": "give", "to": "…"}, {"do": "dig", "at": "…"} … ]: things done, by whoever has the role (with "everyone", all those present at once)
   "kind": "words": anything else; whoever takes it works out how.
-Keep to what the words ask: no more than a handful of tasks for something small, up to sixteen for something large. Say things in this place's own terms.   "kind": "build", "what": "a palisade along the east side": something large that goes up over time, worked on by whoever comes
+Keep to what the words ask: no more than a handful of tasks for something small, up to sixteen for something large. Say things in this place's own terms.   "kind": "fight", "against": "the name of another place": those who take it go there and fight whoever lives there (with whatever they hold: arm them first)
+  "kind": "build", "what": "a palisade along the east side": something large that goes up over time, worked on by whoever comes
 "standing": true only for something that goes on and on with no end (its tasks with "every")."#;
+
+pub const CHRONICLE_TASK: &str = r#"You keep the chronicle of a settlement in a small simulated world. From what happened today, write the day's page: two to five plain sentences in the voice of someone who lives there, saying what mattered and how it follows from what came before. Don't invent what happened; leave out what didn't matter. If nothing much happened, one line says so. Reply with one JSON object only: {"story": "…"}.
+When told nobody is watching this place, you may also say what its people came to: {"story": "…", "ideas": ["a plain sentence some of them came to hold"], "plans": [{"by": "a name who lives there", "what": "what they set out to do with others, in a few words", "why": "…", "when_hours": null}]}. Most days, neither."#;
 
 pub const SUMMARY_TASK: &str = "Update this character's private memory summary. Write at most 120 words in the first person, covering what they know and feel about the traveler (the player), promises, recurring topics, and notable things they witnessed. Keep the important older points. Plain text only.";
 

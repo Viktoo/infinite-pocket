@@ -381,6 +381,7 @@ async fn run(ctx: Ctx, cmd: Cmd) {
             let what = match task.as_str() {
                 "culture" => prompts::CULTURE_TASK,
                 "plan" => prompts::PLAN_TASK,
+                "chronicle" => prompts::CHRONICLE_TASK,
                 _ => prompts::CULTURE_TASK,
             };
             let universe = ctx.universe.read().map(|u| u.clone()).unwrap_or_default();

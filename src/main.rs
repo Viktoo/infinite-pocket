@@ -177,6 +177,7 @@ fn run(args: Vec<String>) -> Result<()> {
         Some("sim") => sim::headless::run_sim_cli(&args[1..]),
         Some("act") => sim::headless::act_cli(&args[1..]),
         Some("inspect") => sim::headless::inspect_cli(&args[1..]),
+        Some("chronicle") => sim::headless::chronicle_cli(&args[1..]),
         Some("listen") => audio::listen::cli(&args[1..]),
         Some(p) if !p.starts_with('-') => session(Start::Play(PathBuf::from(p), false), None, None, shot),
         None | Some("--shot") => session(Start::Title, None, None, shot),
