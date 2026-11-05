@@ -222,6 +222,9 @@ pub struct Npc {
     /// something has shaken them since.
     pub reflected: f64,
     pub shaken: bool,
+    /// Who they mean to ask to share their life, and until when; whether they have asked.
+    pub courting: Option<(i64, f64)>,
+    pub court_asked: bool,
 }
 
 impl Npc {
@@ -392,6 +395,8 @@ impl Cast {
             unreachable: Vec::new(),
             reflected: s.reflected,
             shaken: false,
+            courting: None,
+            court_asked: false,
             mission: None,
             asked_by: None,
             helping: None,
@@ -1835,6 +1840,9 @@ impl Sim {
             if let Some(w) = self.armed(o) {
                 rel = format!("{rel}, holding {}", super::actions::the(&w));
             }
+            if matches!(o, ActorId::Npc(c) if self.person(c) && !self.grown(c)) {
+                rel = format!("a child, {rel}");
+            }
             let doing = match o {
                 ActorId::Npc(c) => self.cast.get(c).map(|x| x.doing.clone()).unwrap_or_default(),
                 ActorId::Player => "the traveler".into(),
@@ -1852,8 +1860,9 @@ impl Sim {
         let twist = format!("{twist}{}", self.beliefs_line(cid).map(|l| format!("\nWhat you believe: {l}.")).unwrap_or_default());
         let twist = format!("{twist}{}", self.goals_done_line(cid).map(|l| format!("\nLately: {l}.")).unwrap_or_default());
         let twist = format!("{twist}{}", self.menu_line(cid).map(|l| format!("\nThings you could do now (best first): {l}.")).unwrap_or_default());
+        let years = self.years(cid);
         format!(
-            "{what}{twist}\nIt is {}. {}\nYou hold: {}. Your current goal: {}.\nYou feel: hunger {:.1}, tiredness {:.1}, loneliness {:.1}, boredom {:.1}, curiosity {:.1} (0 = fine, 1 = urgent).\nThings around you: {}.\nPeople around you: {}.\nRecently near you: {}.",
+            "{what}{twist}\nYou are {years:.0} years old. It is {}. {}\nYou hold: {}. Your current goal: {}.\nYou feel: hunger {:.1}, tiredness {:.1}, loneliness {:.1}, boredom {:.1}, curiosity {:.1} (0 = fine, 1 = urgent).\nThings around you: {}.\nPeople around you: {}.\nRecently near you: {}.",
             crate::render::sky::time_label(self.t),
             self.weather_line(cid),
             held.unwrap_or_else(|| "nothing".into()),
@@ -1883,6 +1892,19 @@ impl Sim {
         let mut steps: Vec<Action> = d.steps.iter().filter_map(parse_step).take(10).collect();
         self.decision_goals(cid, &d, &steps);
         self.decision_mind(cid, &d);
+        if let Some(b) = &d.bond {
+            self.decision_bond(cid, b);
+        }
+        if let Some(b) = &d.become_ {
+            self.rewrite_persona(cid, b.get("personality").and_then(|x| x.as_str()), b.get("goals").and_then(|x| x.as_str()));
+        }
+        if let Some(h) = d.home.as_deref().filter(|h| !h.trim().is_empty()) {
+            let at = self.actor(me).map(|a| a.pos).unwrap_or_default();
+            let there = if h.trim().eq_ignore_ascii_case("here") { Some(at) } else { self.find_named(h, at, me).and_then(|tg| self.resolve(&tg, me)).map(|r| r.pos) };
+            if let Some(there) = there {
+                self.set_home(cid, there);
+            }
+        }
         let said = d.say.as_ref().is_some_and(|s| !s.trim().is_empty());
         let mut steps = self.need_decision(cid, std::mem::take(&mut steps), said);
         // Making something and then giving it: the thing takes a while to be

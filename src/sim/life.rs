@@ -44,6 +44,9 @@ impl Sim {
                 n.growth = g;
                 super::npc::fit(n, &snap, seed);
             }
+            if g >= 1.0 {
+                self.came_of_age(cid);
+            }
         }
     }
 
@@ -66,14 +69,17 @@ impl Sim {
         if self.cfg.life_speed <= 0.0 {
             return;
         }
+        self.step_ageing();
+        self.drift_together();
         let t = self.t;
         let gap = BIRTH_GAP_DAYS * DAY_SECONDS / self.cfg.life_speed as f64;
         let ready: Vec<(i64, Vec3, String, bool)> = self
             .cast
             .npcs
             .iter()
-            .filter(|n| n.here() && !n.species.touch.harms() && !n.a.asleep && n.growth >= 0.99 && n.needs.hunger < 0.6 && t - n.last_birth > gap && n.a.riding.is_none())
+            .filter(|n| n.here() && !n.species.touch.harms() && (!n.a.asleep || n.species.mind == Mind::Sapient) && n.growth >= 0.99 && n.needs.hunger < 0.6 && t - n.last_birth > gap && n.a.riding.is_none())
             .filter(|n| self.dist_to_travelers(n.a.pos) <= self.cfg.medium)
+            .filter(|n| n.species.mind != Mind::Sapient || self.grown(n.def.id))
             .map(|n| (n.def.id, n.a.pos, self.snap.type_of(n.body_ty).map(|t| self.snap.body_root(t.name())).unwrap_or_default(), n.species.mind == Mind::Sapient))
             .collect();
         let mut pairs = Vec::new();
@@ -323,5 +329,266 @@ impl Sim {
         let mut snap = (*self.snap).clone();
         snap.species = std::sync::Arc::new(book);
         self.snap = std::sync::Arc::new(snap);
+    }
+}
+
+/// One game day is a year of a grown life.
+const YEARS_PER_DAY: f64 = 1.0;
+/// How long the sapient live unless their species says otherwise (years).
+const LIFESPAN: f32 = 80.0;
+/// Grown, in years.
+const GROWN: f64 = 18.0;
+/// How long someone waits on a question of the heart (game days).
+const COURT_DAYS: f64 = 0.5;
+
+impl Sim {
+    /// How old someone is by now, in years.
+    pub fn years(&self, cid: i64) -> f64 {
+        let Some(n) = self.cast.get(cid) else { return 0.0 };
+        let speed = self.cfg.life_speed as f64;
+        let days = |since: f64| ((self.t - since).max(0.0) / DAY_SECONDS) * speed;
+        if n.born > 0.0 {
+            // Childhood goes quickly, so that one can be seen; then a day a year.
+            let d = days(n.born);
+            if d < GROW_DAYS { d / GROW_DAYS * GROWN } else { GROWN + (d - GROW_DAYS) * YEARS_PER_DAY }
+        } else {
+            let start = if n.def.persona.age > 0 { n.def.persona.age as f64 } else { 30.0 };
+            start + days(0.0) * YEARS_PER_DAY
+        }
+    }
+
+    /// Grown up. The engine's own rule, whatever anyone's words say: bonds,
+    /// courting and having young are between grown bodies only.
+    pub fn grown(&self, cid: i64) -> bool {
+        self.cast.get(cid).is_some_and(|n| n.growth >= 0.99) && self.years(cid) >= GROWN
+    }
+
+    /// Whether these two could bond at all.
+    fn may_bond(&self, a: i64, b: i64) -> bool {
+        if a == b || !self.grown(a) || !self.grown(b) || !self.person(a) || !self.person(b) {
+            return false;
+        }
+        !self.social.rel(ActorId::Npc(a), ActorId::Npc(b)).is_some_and(|r| r.family && !r.partner)
+    }
+
+    /// What a decision says about bonds: {"with": name} to ask or to answer
+    /// yes, {"end": name} to part.
+    pub fn decision_bond(&mut self, cid: i64, v: &serde_json::Value) {
+        let me = ActorId::Npc(cid);
+        let at = self.actor(me).map(|a| a.pos).unwrap_or_default();
+        let who = |s: &mut Sim, k: &str| match v.get(k).and_then(|x| x.as_str()).and_then(|n| s.find_named(n, at, me)) {
+            Some(super::Target::Actor(ActorId::Npc(o))) if o != cid => Some(o),
+            _ => None,
+        };
+        if let Some(o) = who(self, "end") {
+            self.part(cid, o);
+        }
+        let Some(o) = who(self, "with") else { return };
+        if !self.may_bond(cid, o) || self.social.rel(me, ActorId::Npc(o)).is_some_and(|r| r.partner) {
+            return;
+        }
+        // They already asked: this is the answer.
+        if self.cast.get(o).is_some_and(|n| n.courting.is_some_and(|(x, _)| x == cid)) {
+            self.form_bond(o, cid);
+            return;
+        }
+        self.court(cid, o);
+    }
+
+    /// Set out to ask someone.
+    fn court(&mut self, cid: i64, o: i64) {
+        let until = self.t + COURT_DAYS * DAY_SECONDS;
+        if let Some(n) = self.cast.get_mut(cid) {
+            n.courting = Some((o, until));
+            n.court_asked = false;
+        }
+        let name = self.actor_name(ActorId::Npc(o));
+        self.plan(ActorId::Npc(cid), vec![super::Action::Goto { target: super::Target::Actor(ActorId::Npc(o)), run: false }], &format!("go to {name}"), false);
+    }
+
+    /// Once a second: whoever has gone to ask, asks; a question left too
+    /// long lapses. Nobody thinking for them, two who are dear and have
+    /// known each other a while may come to it by themselves (see `step_life`).
+    pub fn step_courting(&mut self) {
+        let t = self.t;
+        let list: Vec<(i64, i64, f64, bool)> = self.cast.npcs.iter().filter(|n| !n.dead).filter_map(|n| n.courting.map(|(o, until)| (n.def.id, o, until, n.court_asked))).collect();
+        for (c, o, until, asked) in list {
+            let (me, them) = (ActorId::Npc(c), ActorId::Npc(o));
+            if t > until || !self.may_bond(c, o) {
+                if let Some(n) = self.cast.get_mut(c) {
+                    n.courting = None;
+                }
+                continue;
+            }
+            if asked {
+                continue;
+            }
+            let close = matches!((self.actor(me), self.actor(them)), (Some(a), Some(b)) if (a.pos - b.pos).length() < 5.0 && !b.asleep);
+            if !close {
+                continue;
+            }
+            if let Some(n) = self.cast.get_mut(c) {
+                n.court_asked = true;
+            }
+            let (cn, on) = (self.actor_name(me), self.actor_name(them));
+            let at = self.actor(me).map(|a| a.pos);
+            self.event("courted", Some(me), Some(them.key()), format!("{cn} asked {on} to share their life"), at, json!({}));
+            if self.has_llm && self.mind_of(them) == Mind::Sapient {
+                let ctx = format!("{cn} has just asked you to share your life with them. Answer as you truly feel: \"bond\": {{\"with\": \"{cn}\"}} for yes; for no, say so and leave \"bond\" out.");
+                let context = self.decide_context(o, &ctx);
+                let pos = self.actor(them).map(|a| a.pos).unwrap_or_default();
+                self.request_weighted(super::Request::Decide { cid: o, event: "asked_bond".into(), context }, pos, 1.0);
+            } else {
+                let yes = self.social.affection(them, me) > 0.55 && self.social.anger(them, me) < 0.2;
+                if yes {
+                    self.form_bond(c, o);
+                } else {
+                    self.turned_down(c, o);
+                }
+            }
+        }
+    }
+
+    fn turned_down(&mut self, c: i64, o: i64) {
+        let (me, them) = (ActorId::Npc(c), ActorId::Npc(o));
+        if let Some(n) = self.cast.get_mut(c) {
+            n.courting = None;
+        }
+        let (cn, on) = (self.actor_name(me), self.actor_name(them));
+        let at = self.actor(them).map(|a| a.pos);
+        self.event("declined", Some(them), Some(me.key()), format!("{on} said no to {cn}"), at, json!({}));
+        self.out.push(super::Request::Witness { cid: c, text: format!("I asked {on} to share their life with me, and they said no."), importance: 0.7 });
+    }
+
+    /// Two who both said yes.
+    fn form_bond(&mut self, a: i64, b: i64) {
+        if !self.may_bond(a, b) {
+            return;
+        }
+        let (x, y) = (ActorId::Npc(a), ActorId::Npc(b));
+        let t = self.t;
+        {
+            let r = self.social.rel_mut(x, y);
+            r.partner = true;
+            r.affection = r.affection.max(0.7);
+            r.trust = r.trust.max(0.5);
+            r.last = t;
+        }
+        if let Some(n) = self.cast.get_mut(a) {
+            n.courting = None;
+        }
+        let (an, bn) = (self.actor_name(x), self.actor_name(y));
+        let at = self.actor(x).map(|p| p.pos).unwrap_or_default();
+        let msg = format!("{an} and {bn} have chosen each other");
+        self.event("bonded", Some(x), Some(y.key()), msg.clone(), Some(at), json!({}));
+        self.note_near(at, 30.0, Note::Notable(format!("{msg}.")));
+        self.witness(at, 25.0, &msg, 0.7, &[]);
+        for (c, o) in [(a, &bn), (b, &an)] {
+            self.out.push(super::Request::Witness { cid: c, text: format!("{o} and I have chosen each other."), importance: 0.9 });
+        }
+        // They live under one roof: the one who asked moves in with the other.
+        let home = self.cast.get(b).map(|n| n.def.home);
+        if let Some(home) = home {
+            self.set_home(a, home);
+        }
+    }
+
+    /// One leaves the other.
+    fn part(&mut self, cid: i64, o: i64) {
+        let (x, y) = (ActorId::Npc(cid), ActorId::Npc(o));
+        if !self.social.rel(x, y).is_some_and(|r| r.partner) {
+            return;
+        }
+        {
+            let r = self.social.rel_mut(x, y);
+            r.partner = false;
+            r.affection = (r.affection - 0.3).max(-1.0);
+        }
+        let (cn, on) = (self.actor_name(x), self.actor_name(y));
+        let at = self.actor(x).map(|p| p.pos);
+        self.event("parted", Some(x), Some(y.key()), format!("{cn} left {on}"), at, json!({}));
+        self.out.push(super::Request::Witness { cid: o, text: format!("{cn} left me."), importance: 0.9 });
+        if let Some(n) = self.cast.get_mut(o) {
+            n.shaken = true;
+        }
+    }
+
+    /// Where someone lives from now on.
+    pub fn set_home(&mut self, cid: i64, home: Vec3) {
+        let Some(n) = self.cast.get_mut(cid) else { return };
+        let mut d = (*n.def).clone();
+        d.home = home;
+        n.def = std::sync::Arc::new(d);
+        let _ = self.db.with(|c| {
+            c.execute("UPDATE characters SET home_x = ?1, home_z = ?2 WHERE id = ?3", rusqlite::params![home.x as f64, home.z as f64, cid])?;
+            Ok(())
+        });
+    }
+
+    /// Who someone has become, in their own words.
+    pub fn rewrite_persona(&mut self, cid: i64, personality: Option<&str>, goals: Option<&str>) {
+        let Some(n) = self.cast.get_mut(cid) else { return };
+        let mut d = (*n.def).clone();
+        if let Some(p) = personality.map(str::trim).filter(|p| !p.is_empty()) {
+            d.persona.personality = p.chars().take(240).collect();
+        }
+        if let Some(g) = goals.map(str::trim).filter(|g| !g.is_empty()) {
+            d.persona.goals = g.chars().take(240).collect();
+        }
+        let json = serde_json::to_string(&d.persona).unwrap_or_default();
+        n.def = std::sync::Arc::new(d);
+        let _ = self.db.with(|c| crate::db::set_persona(c, cid, &json));
+    }
+
+    /// Someone born here has grown up: they say who they have become.
+    pub(super) fn came_of_age(&mut self, cid: i64) {
+        let me = ActorId::Npc(cid);
+        let Some(n) = self.cast.get(cid) else { return };
+        if n.species.mind != Mind::Sapient || n.parents.is_empty() {
+            return;
+        }
+        let name = n.name().to_string();
+        let parents: Vec<String> = n.parents.iter().map(|p| self.actor_name(ActorId::Npc(*p))).collect();
+        let at = n.a.pos;
+        self.event("grew_up", Some(me), None, format!("{name} has grown up"), Some(at), json!({}));
+        self.rewrite_persona(cid, Some(&format!("young, grown up here, child of {}", parents.join(" and "))), None);
+        if self.has_llm {
+            let ctx = format!("You have grown up, child of {}. From all you remember of growing up here, say who you have become: \"become\": {{\"personality\": \"a sentence or two\", \"goals\": \"what you are after\"}}.", parents.join(" and "));
+            let context = self.decide_context(cid, &ctx);
+            self.request_weighted(super::Request::Decide { cid, event: "grown".into(), context }, at, 0.9);
+        }
+    }
+
+    /// Once a game minute: the very old die, in their own time.
+    pub fn step_ageing(&mut self) {
+        let speed = self.cfg.life_speed;
+        if speed <= 0.0 {
+            return;
+        }
+        let old: Vec<(i64, f32)> = self.cast.npcs.iter().filter(|n| n.here() && n.species.mind == Mind::Sapient && !n.species.hostile).map(|n| (n.def.id, n.species.lifespan.unwrap_or(LIFESPAN))).collect();
+        for (c, span) in old {
+            let over = self.years(c) as f32 - span;
+            if over > 0.0 && self.rand() < 0.003 * (1.0 + over) * speed.min(10.0) {
+                self.kill(c, "taken by old age", None);
+            }
+        }
+    }
+
+    /// Two grown people who have grown dear with no planner to say so.
+    pub(super) fn drift_together(&mut self) {
+        if self.has_llm {
+            return;
+        }
+        let ids: Vec<i64> = self.cast.npcs.iter().filter(|n| n.here() && n.courting.is_none() && !n.a.asleep).map(|n| n.def.id).collect();
+        for (i, a) in ids.iter().enumerate() {
+            for b in ids.iter().skip(i + 1) {
+                let (x, y) = (ActorId::Npc(*a), ActorId::Npc(*b));
+                let dear = self.social.rel(x, y).is_some_and(|r| !r.partner && !r.family && r.affection > 0.75 && r.familiarity > 0.6);
+                if dear && self.may_bond(*a, *b) && self.rand() < 0.02 {
+                    self.court(*a, *b);
+                    return;
+                }
+            }
+        }
     }
 }

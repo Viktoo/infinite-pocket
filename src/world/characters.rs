@@ -139,4 +139,13 @@ pub struct Decision {
     /// How they have come to feel about people: [{"who", "anger", "awe", "affection", "trust"}].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feel: Option<serde_json::Value>,
+    /// A bond asked for, agreed to or ended: {"with": name} or {"end": name}.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bond: Option<serde_json::Value>,
+    /// Who they have become, on growing up: {"personality", "goals"}.
+    #[serde(default, rename = "become", skip_serializing_if = "Option::is_none")]
+    pub become_: Option<serde_json::Value>,
+    /// Where they live from now on ("here", or the name of a place).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<String>,
 }

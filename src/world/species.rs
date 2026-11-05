@@ -299,6 +299,9 @@ pub struct Species {
     /// everything else it weighs.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub drive: String,
+    /// How long one lives, in years (a game day is a year of a grown life).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifespan: Option<f32>,
     /// What the traveler notices when it is near but out of sight ("You
     /// hear a rustle behind you."), written for the species.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -1052,6 +1052,7 @@ impl Sim {
             self.step_found_bodies();
             self.step_goals(1.0);
             self.step_reflection();
+            self.step_courting();
         }
         self.pump_requests(dt);
     }

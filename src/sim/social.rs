@@ -326,7 +326,9 @@ impl Social {
                             continue;
                         }
                         if has(&["wife", "husband", "spouse", "partner", "lover", "betrothed", "sweetheart", "girlfriend", "boyfriend", "fianc", "married"]) {
-                            r.partner = true;
+                            // Between the grown: nobody's words make it otherwise.
+                            let grown = |p: &crate::world::Persona| p.age == 0 || p.age >= 18;
+                            r.partner = grown(&x.def.persona) && grown(&y.def.persona);
                             r.affection = r.affection.max(0.85);
                         } else if has(&["son", "daughter", "mother", "father", "brother", "sister", "child", "parent", "grand", "aunt", "uncle", "cousin", "niece", "nephew", "twin", "family"]) {
                             r.family = true;
@@ -362,6 +364,13 @@ impl Sim {
             return Err(ActErr::Fail(format!("{} is busy", self.actor_name(to))));
         }
         let act = Activity::parse(activity);
+        // Kisses are between the grown, whatever anyone asks.
+        if let Activity::Gesture(GestureKind::Kiss) = act {
+            let child = |a: ActorId| matches!(a, ActorId::Npc(c) if self.person(c) && !self.grown(c));
+            if child(from) || child(to) {
+                return Err(ActErr::Fail("no".into()));
+            }
+        }
         let thing = match (&act, with) {
             (_, Some(t)) => Some(t),
             (Activity::Catch, None) => self.find_ball(from),

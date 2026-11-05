@@ -197,3 +197,66 @@ fn an_aim_in_words_is_acted_on() {
     assert!(run_until(&mut s, 400.0, |s| !of(&all, "goal_met").is_empty()), "acted on, and done: {:?}", of(&all, "decided"));
     let _ = s;
 }
+
+/// Two strangers: one comes to want the other, goes and asks, and is
+/// answered. They live under one roof after, and a child comes. The child can
+/// be nobody's sweetheart, whoever asks; grown up, they say who they became.
+#[test]
+fn two_people_choose_each_other_and_a_child_grows_up() {
+    let w = world_with("bond", 87, bare());
+    let p = flat_spot(&w, 30.0);
+    let ada = add_char(&w, "Ada", "warm", &[], p);
+    let ben = add_char(&w, "Ben", "warm", &[], p + Vec3::new(14.0, 0.0, 0.0));
+    let llm = thinks(&w, |user| {
+        let me = |n: &str| user.contains(&format!("\"character\": \"{n}\""));
+        if user.contains("\"event\": \"reflect\"") && me("Ada") {
+            return Some(r#"{"goal": "", "steps": [], "bond": {"with": "Ben"}}"#.to_string());
+        }
+        if user.contains("\"event\": \"asked_bond\"") {
+            return Some(r#"{"goal": "", "say": "Yes.", "steps": [], "bond": {"with": "Ada"}}"#.to_string());
+        }
+        if user.contains("\"event\": \"grown\"") {
+            return Some(r#"{"goal": "", "steps": [], "become": {"personality": "restless, good with their hands", "goals": "see what is past the hills"}}"#.to_string());
+        }
+        None
+    });
+    let mut s = session(&w, 87, Some(llm));
+    s.sim.player.pos = p + Vec3::new(-20.0, 0.0, 0.0);
+    let day = crate::render::sky::DAY_SECONDS;
+    s.sim.t = day * 1.4;
+    s.sim.cfg.life_speed = 10.0;
+    let all = record(&mut s);
+    assert!(run_until(&mut s, 600.0, |s| s.sim.social.rel(ActorId::Npc(ada), ActorId::Npc(ben)).is_some_and(|r| r.partner)), "they chose each other: {:?}", of(&all, "courted"));
+    assert!((s.sim.cast.get(ada).unwrap().def.home - s.sim.cast.get(ben).unwrap().def.home).length() < 0.1, "one roof");
+    s.sim.social.rel_mut(ActorId::Npc(ada), ActorId::Npc(ben)).affection = 0.9;
+    assert!(run_until(&mut s, 2400.0, |s| s.sim.cast.npcs.iter().any(|n| n.parents.contains(&ada))), "a child came");
+    let kid = s.sim.cast.npcs.iter().find(|n| n.parents.contains(&ada)).unwrap().def.id;
+    assert!(!s.sim.grown(kid));
+    // Nobody can court a child: not asked for, not by a planner's words.
+    let courted = of(&all, "courted").len();
+    s.sim.decision_bond(ben, &serde_json::json!({ "with": s.sim.actor_name(ActorId::Npc(kid)) }));
+    assert!(s.sim.cast.get(ben).unwrap().courting.is_none_or(|(o, _)| o != kid));
+    assert_eq!(of(&all, "courted").len(), courted);
+    assert!(s.sim.propose(ActorId::Npc(ben), ActorId::Npc(kid), "kiss", None).is_err(), "nor a kiss");
+    assert!(run_until(&mut s, 1200.0, |s| s.sim.grown(kid) && s.sim.cast.get(kid).unwrap().def.persona.personality.contains("restless")), "grew up and said who they became: {:?}", s.sim.cast.get(kid).unwrap().def.persona.personality);
+    sound(&s);
+}
+
+/// The very old die in their own time, and leave a body like anyone.
+#[test]
+fn the_very_old_die() {
+    let w = world_with("old", 88, bare());
+    let p = flat_spot(&w, 30.0);
+    let ada = add_char(&w, "Ada", "old and calm", &[], p);
+    let mut s = session(&w, 88, None);
+    s.sim.player.pos = p + Vec3::new(-20.0, 0.0, 0.0);
+    s.sim.t = crate::render::sky::DAY_SECONDS * 100.0;
+    for _ in 0..4000 {
+        s.sim.step_ageing();
+        if s.sim.cast.get(ada).unwrap().dead {
+            break;
+        }
+    }
+    assert!(s.sim.cast.get(ada).unwrap().dead, "at {} years", s.sim.years(ada));
+    assert!(s.sim.things.live().any(|t| t.origin.remains == Some(ada)));
+}
