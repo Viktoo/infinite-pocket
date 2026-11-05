@@ -1187,7 +1187,7 @@ impl Sim {
         if n.a.asleep {
             n.needs.fatigue = (n.needs.fatigue - dt / 300.0).max(0.0);
         } else {
-            n.needs.fatigue = (n.needs.fatigue + dt / 1100.0 * rate.fatigue).min(1.0);
+            n.needs.fatigue = (n.needs.fatigue + dt / (crate::render::sky::DAY_SECONDS as f32 * 0.9) * rate.fatigue).min(1.0);
         }
         n.needs.social = (n.needs.social + dt / 420.0 * (0.4 + tr.sociable) * rate.social).min(1.0);
         n.needs.fun = (n.needs.fun + dt / 520.0 * (0.4 + tr.playful) * rate.fun).min(1.0);

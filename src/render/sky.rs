@@ -1,10 +1,11 @@
-//! Day/night cycle. One in-game day lasts 20 real minutes.
+//! Day/night cycle. One in-game day lasts an hour: long enough for a morning
+//! to be a morning (a walk across a village takes minutes of it, not hours).
 
 use super::Lighting;
 use crate::terrain::{Palette, rgbv, smoothstep};
 use glam::Vec3;
 
-pub const DAY_SECONDS: f64 = 1200.0;
+pub const DAY_SECONDS: f64 = 3600.0;
 
 /// 0 = midnight, 0.25 = sunrise, 0.5 = noon, 0.75 = sunset.
 pub fn day_phase(t_game: f64) -> f32 {
