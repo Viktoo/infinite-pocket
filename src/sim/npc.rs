@@ -687,6 +687,7 @@ pub(super) fn template_line(kind: &str, other: &str, hour: f32, k: u32) -> Strin
         "catch" => pick(&["Catch!", "Here it comes!", "Yours!", "Heads up!"]),
         "caught" => pick(&["Got it!", "Nice throw!", "Ha!", "Again!"]),
         "missed" => pick(&["Oops!", "Missed it!", "Too high!"]),
+        "anger" => pick(&["{o}! Get away from them!", "You'll answer for that, {o}!", "Stop it, {o}!", "Leave them be, {o}!"]),
         "alarm" => pick(&["Get back from the {o}!", "Careful, the {o}!", "Look out, the {o}!"]),
         "rally" => pick(&["Help me stop the {o}!", "Quick, before the {o} spreads!", "Don't let the {o} reach the houses!", "Stop the {o}, quick!"]),
         "thanks" => pick(&["For me? Thank you.", "Thank you, {o}.", "Oh! That's kind."]),
@@ -1240,9 +1241,10 @@ impl Sim {
             }
         }
         // Night: home and to bed.
+        let up = night && self.grudge_near(cid).is_some();
         let Some(n) = self.cast.get_mut(cid) else { return };
         let to_bed = n.a.spot.as_ref().is_some_and(|s| s.sleep);
-        if night && !n.a.asleep && !to_bed && n.a.task.is_none() && n.mission.is_none() && !n.plan.iter().any(|a| matches!(a, Action::Sleep)) && !self.social.busy(ActorId::Npc(cid)) && n.species.want.is_empty() && !n.species.hostile {
+        if night && !n.a.asleep && !to_bed && n.a.task.is_none() && n.mission.is_none() && !n.plan.iter().any(|a| matches!(a, Action::Sleep)) && !self.social.busy(ActorId::Npc(cid)) && n.species.want.is_empty() && !n.species.hostile && !up {
             let home = n.def.home;
             // With the dark about, people sleep by the nearest light.
             let home = if sapient { self.night_shelter(home) } else { home };
@@ -1812,6 +1814,12 @@ impl Sim {
             let mut rel = self.social.rel(me, o).map(|r| r.describe()).unwrap_or_else(|| "a stranger".into());
             if let Some(f) = super::social::fear_words(self.social.fear(me, o)) {
                 rel = format!("{rel}, you are {}", f.replace(" them", ""));
+            }
+            if let Some(f) = super::feeling::anger_words(self.social.anger(me, o)) {
+                rel = format!("{rel}, you are {}", f.replace(" them", ""));
+            }
+            if let Some(f) = super::feeling::awe_words(self.social.awe(me, o)) {
+                rel = format!("{rel}, you are {}", f.replace(" them", " this one").replace("they can", "this one can"));
             }
             if let Some(w) = self.armed(o) {
                 rel = format!("{rel}, holding {}", super::actions::the(&w));

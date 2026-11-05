@@ -23,6 +23,7 @@ pub mod config;
 pub mod env;
 pub mod exposure;
 pub mod fear;
+pub mod feeling;
 pub mod footing;
 pub mod goals;
 pub mod hands;
@@ -1029,6 +1030,7 @@ impl Sim {
             self.step_life();
             self.step_remains();
             self.fade_fear(60.0);
+            self.fade_feeling(60.0);
         }
         // The first step after loading: who is about at this hour, before anyone is drawn.
         if self.night.was_night.is_none() {
@@ -1097,6 +1099,9 @@ impl Sim {
                 } else {
                     (format!("A {name} appeared {dir} of me, out of nowhere, after the traveler arrived."), format!("A {name} just appeared {dir} of you, out of nowhere."))
                 };
+                if there {
+                    self.social.add_awe(ActorId::Npc(cid), ActorId::Player, 0.1 + 0.3 * self.plain_surprise(sight));
+                }
                 let what = format!("the {name}");
                 let news = surprise::News { at, sight, memory: &memory, importance: 0.5, event: "new_building", tell: &tell, what: &what };
                 self.startle_one(cid, &news);

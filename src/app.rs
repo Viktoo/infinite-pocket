@@ -1188,6 +1188,7 @@ impl App {
         let dark = self.sim.talking_to.and_then(|cid| self.sim.drive_line(cid)).map(|l| format!(" {l}")).unwrap_or_default();
         let dark = format!("{dark}{}", self.sim.trouble_line(cam.pos).map(|l| format!(" {l}")).unwrap_or_default());
         let dark = format!("{dark}{}", self.sim.talking_to.and_then(|cid| self.sim.fear_line(cid, ActorId::Player)).map(|l| format!(" {l}")).unwrap_or_default());
+        let dark = format!("{dark}{}", self.sim.talking_to.and_then(|cid| self.sim.anger_line(cid, ActorId::Player)).map(|l| format!(" {l}")).unwrap_or_default());
         format!(
             "It is {} in {}. Visible around you: {}. Recently the traveler {}.{held}{dark}",
             view.time,

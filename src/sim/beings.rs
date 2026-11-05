@@ -263,7 +263,7 @@ impl Sim {
         }
     }
 
-    fn mass_of(&self, who: ActorId) -> f32 {
+    pub(super) fn mass_of(&self, who: ActorId) -> f32 {
         self.actor(who).map(|a| a.dims.mass).unwrap_or(70.0)
     }
 
@@ -337,7 +337,7 @@ impl Sim {
                 continue;
             }
             let Some(x) = self.actor(o) else { continue };
-            if x.asleep {
+            if x.asleep || self.defiant(me, o) {
                 continue;
             }
             let d = (x.pos - pos).length();

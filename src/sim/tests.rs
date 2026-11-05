@@ -24,6 +24,7 @@ mod together;
 mod underground;
 mod remains;
 mod rig;
+mod society;
 mod spots;
 mod water_life;
 mod ways;

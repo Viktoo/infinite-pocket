@@ -950,7 +950,9 @@ impl Sim {
         if touch.harms() {
             let near: Vec<i64> = self.cast.npcs.iter().filter(|m| m.here() && m.def.id != cid && !m.species.touch.harms() && !m.species.hostile && (m.a.pos - at).length() < 20.0).map(|m| m.def.id).collect();
             for c in near {
-                self.flee(c, me, at);
+                if !self.defiant(ActorId::Npc(c), me) {
+                    self.flee(c, me, at);
+                }
             }
         }
     }

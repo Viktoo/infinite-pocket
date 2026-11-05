@@ -41,6 +41,7 @@ impl Sim {
         if !died {
             let k = self.timid(victim);
             self.social.add_fear(victim, by, (hurt * 1.6 + 0.1) * k);
+            self.appraise(victim, victim, by, hurt + 0.1);
         }
         let seen: Vec<i64> = self
             .cast
@@ -54,6 +55,8 @@ impl Sim {
         for c in seen {
             let k = self.timid(ActorId::Npc(c));
             self.social.add_fear(ActorId::Npc(c), by, shock * k);
+            let care = self.appraise(ActorId::Npc(c), victim, by, shock);
+            self.moved_by(c, victim, by, died, care);
         }
         // Those who saw it die needn't find the body to know.
         if let (true, ActorId::Npc(dead)) = (died, victim) {
@@ -114,7 +117,7 @@ impl Sim {
             return 0.0;
         }
         let f = self.social.fear(me, o).max(if self.of_the_dark(o) { 0.6 } else { 0.0 });
-        if f <= 0.0 {
+        if f <= 0.0 || self.defiant(me, o) {
             return 0.0;
         }
         let (Some(a), Some(b)) = (self.actor(me), self.actor(o)) else { return 0.0 };

@@ -35,6 +35,12 @@ pub struct Rel {
     /// [0] is the lower-coded one's fear of the higher (see `Social::fear`).
     #[serde(default, skip_serializing_if = "no_fear")]
     pub fear: [f32; 2],
+    /// How angry each is at the other (see `feeling`), the same way round.
+    #[serde(default, skip_serializing_if = "no_fear")]
+    pub anger: [f32; 2],
+    /// How much each wonders at what the other can do.
+    #[serde(default, skip_serializing_if = "no_fear")]
+    pub awe: [f32; 2],
 }
 
 fn no_fear(f: &[f32; 2]) -> bool {

@@ -29,7 +29,7 @@ use glam::Vec3;
 const SPREAD: f32 = 0.2;
 const TEMPER: f32 = 0.07;
 /// What staying safe is worth against any need: harm and threats always win.
-const SAFETY: f32 = 3.0;
+pub(super) const SAFETY: f32 = 3.0;
 /// The most choices the planner hears as a menu.
 const MENU: usize = 7;
 
@@ -107,6 +107,8 @@ const TABLE: &[Row] = &[
 pub enum Verb {
     /// Get away from something that would hunt them.
     Flee { from: ActorId, at: Vec3 },
+    /// Go at someone they are angry at.
+    Confront(ActorId),
     /// What they wear harms them.
     TakeOff(ThingId),
     /// What they hold harms them.
@@ -237,6 +239,9 @@ impl Sim {
         // Safety: harm on them, threats, trouble.
         if let Some((from, at)) = self.threat(me) {
             add(Verb::Flee { from, at }, SAFETY + 0.5, format!("get away from {}", self.actor_name(from)));
+        }
+        if let Some((who, anger)) = self.grudge_near(cid) {
+            add(Verb::Confront(who), self.confront_score(anger), format!("go at {}", self.actor_name(who)));
         }
         if sapient {
             if let Some(id) = self.worn_by(me).into_iter().find(|id| harm_of(self, *id) > 0.05) {
@@ -631,6 +636,10 @@ impl Sim {
         };
         match verb {
             Verb::Flee { from, at } => self.flee(cid, from, at),
+            Verb::Confront(who) => {
+                self.confront(cid, who);
+                self.think_again(cid, 0.5);
+            }
             Verb::TakeOff(id) => {
                 let what = self.thing_name(id);
                 let line = template_line("alarm", &what, hour, k % 100);

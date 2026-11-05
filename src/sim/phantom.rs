@@ -277,6 +277,11 @@ impl Sim {
         let me = ActorId::Npc(cid);
         let pos = self.actor(me)?.pos;
         let strength = self.strength(me);
+        // What the world set out and nobody has touched yet counts too.
+        let placed: Vec<i64> = self.snap.near_chunk(crate::world::chunk_of(pos.x, pos.z)).filter(|pl| (pl.pos - pos).length() < range && !self.things.by_instance.contains_key(&pl.id) && self.snap.type_of(pl.type_id).is_some_and(|ty| ty.ct.meta.tool.is_some())).map(|pl| pl.id).collect();
+        for i in placed {
+            self.promote_instance(i);
+        }
         let mut best: Option<(f32, ThingId, Vec3)> = None;
         for id in self.things.near(pos, range) {
             let Some(t) = self.things.get(id) else { continue };
@@ -331,7 +336,7 @@ impl Sim {
         if !n.species.hostile || n.a.riding.is_some() {
             return false;
         }
-        let (pos, planned, since, held) = (n.a.pos, !n.plan.is_empty() || n.a.task.is_some(), self.t - n.touched_at, n.a.held);
+        let (pos, planned, held) = (n.a.pos, !n.plan.is_empty() || n.a.task.is_some(), n.a.held);
         let next = |s: &mut Sim, secs: f64| {
             if let Some(n) = s.cast.get_mut(cid) {
                 n.think_at = s.t + secs;
@@ -358,23 +363,6 @@ impl Sim {
             return false;
         }
         let armed = self.armed(me).is_some();
-        // Unarmed, and something to strike with not far: take it up first
-        // (unless the quarry is already at hand).
-        if !armed && d > 4.0 {
-            if let Some((w, wp)) = self.weapon_near(cid, if d < ENGAGE { 8.0 } else { ARM_FROM }) {
-                let mut steps = Vec::new();
-                if held.is_some() {
-                    steps.push(Action::Drop);
-                }
-                steps.push(Action::Goto { target: Target::Point(wp.to_array()), run: d < ENGAGE * 2.0 });
-                steps.push(Action::Hold { target: Target::Thing(w) });
-                let wname = self.thing_name(w);
-                self.plan(me, steps, &format!("take up the {wname}"), false);
-                self.set_doing(cid, &format!("going for the {wname}"));
-                next(self, 3.0);
-                return true;
-            }
-        }
         // With room to spare, something that protects.
         if d > ENGAGE * 1.5 && self.worn_by(me).len() < 3 {
             if let Some((a, ap)) = self.armour_near(cid, ARMOUR_FROM) {
@@ -397,6 +385,39 @@ impl Sim {
                 return true;
             }
         }
+        self.attack(cid, target, tp, d);
+        true
+    }
+
+    /// Go at someone and hurt them, as any fighter does: unarmed with
+    /// something to strike with not far, take it up first (unless they are
+    /// already at hand); shoot or throw from where they stand; at hand,
+    /// strike, or hit with what the body has; else after them.
+    pub(super) fn attack(&mut self, cid: i64, target: ActorId, tp: Vec3, d: f32) {
+        let me = ActorId::Npc(cid);
+        let Some(n) = self.cast.get(cid) else { return };
+        let (pos, since, held, claws) = (n.a.pos, self.t - n.touched_at, n.a.held, n.species.touch.harms());
+        let next = |s: &mut Sim, secs: f64| {
+            if let Some(n) = s.cast.get_mut(cid) {
+                n.think_at = s.t + secs;
+            }
+        };
+        let armed = self.armed(me).is_some();
+        if !armed && d > 4.0 {
+            if let Some((w, wp)) = self.weapon_near(cid, if d < ENGAGE { 8.0 } else { ARM_FROM }) {
+                let mut steps = Vec::new();
+                if held.is_some() {
+                    steps.push(Action::Drop);
+                }
+                steps.push(Action::Goto { target: Target::Point(wp.to_array()), run: d < ENGAGE * 2.0 });
+                steps.push(Action::Hold { target: Target::Thing(w) });
+                let wname = self.thing_name(w);
+                self.plan(me, steps, &format!("take up the {wname}"), false);
+                self.set_doing(cid, &format!("going for the {wname}"));
+                next(self, 3.0);
+                return;
+            }
+        }
         // At hand: strike, or claw.
         let reach = self.reach_of(me) + self.contact_gap(me, target) + if armed { 0.8 } else { 0.4 };
         // Something that shoots, and the quarry in range: shoot from where it stands.
@@ -413,7 +434,7 @@ impl Sim {
                     let _ = self.strike(me, Some(Target::Actor(target)), Some(tp + Vec3::Y));
                 }
                 next(self, 0.5);
-                return true;
+                return;
             }
         }
         // Something that goes off in hand, the quarry a throw away: light it and throw it.
@@ -427,7 +448,7 @@ impl Sim {
                 let hname = self.thing_name(h);
                 self.plan(me, steps, &format!("throw the {hname}"), false);
                 next(self, 1.5);
-                return true;
+                return;
             }
         }
         if d < reach {
@@ -439,16 +460,19 @@ impl Sim {
                 self.plan(me, vec![], "strike", false);
                 let struck = armed && matches!(self.strike(me, Some(Target::Actor(target)), Some(tp + Vec3::Y)), Ok(Some(_)));
                 if !struck {
-                    self.touch(cid, target);
+                    if claws {
+                        self.touch(cid, target);
+                    } else {
+                        self.fist(cid, target);
+                    }
                 }
             }
             next(self, 0.5);
-            return true;
+            return;
         }
         // Else after them.
         self.go_after(cid, target, tp, d < 18.0);
         next(self, 1.0);
-        true
     }
 }
 

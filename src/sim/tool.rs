@@ -485,13 +485,15 @@ impl Sim {
     /// what they wear softens it; it hurts, rocks them, may kill them; the
     /// struck one and those who saw it remember, fear and react. True when
     /// it killed.
-    pub(super) fn take_blow(&mut self, b: Blow) -> bool {
+    pub fn take_blow(&mut self, b: Blow) -> bool {
         let o = b.to;
         if b.by == Some(o) && b.motion != "burst" {
             return false;
         }
         let Some((opos, omass)) = self.actor(o).map(|a| (a.pos, a.dims.mass.max(1.0))) else { return false };
-        let hurt = b.hurt * (1.0 - self.protection(o));
+        // A world at peace: the traveler can be shoved, not wounded, by its people.
+        let shoved = self.cfg.difficulty == 0 && !matches!(o, ActorId::Npc(_)) && matches!(b.by, Some(w @ ActorId::Npc(_)) if !self.of_the_dark(w));
+        let hurt = if shoved { 0.0 } else { b.hurt * (1.0 - self.protection(o)) };
         // Whoever dealt it (a blast nobody set off is the world's doing).
         let by = b.by.unwrap_or(o);
         let died = self.wound(o, hurt, by, &b.how);
@@ -536,7 +538,7 @@ impl Sim {
             // The dark's own don't run.
             if let Some(w) = b.by.filter(|w| *w != o) {
                 let from = self.actor(w).map(|a| a.pos).unwrap_or(opos);
-                if !self.of_the_dark(o) && (!speaks || self.cast.get(c).is_some_and(|n| n.traits.brave < 0.5)) {
+                if !self.of_the_dark(o) && !self.defiant(o, w) && (!speaks || self.cast.get(c).is_some_and(|n| n.traits.brave < 0.5)) {
                     self.flee(c, w, from);
                 }
             }
