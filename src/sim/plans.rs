@@ -87,6 +87,12 @@ pub enum TaskKind {
     Gather { n: u32 },
     /// Do these steps (the planner's own step language).
     Act { steps: Vec<Value> },
+    /// Something built over time (see `sites`): made first if `thing` isn't yet.
+    Build {
+        what: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thing: Option<super::things::ThingId>,
+    },
     /// Anything else, in words: they work out how.
     Words,
 }
@@ -349,6 +355,7 @@ impl Sim {
                     TaskKind::Count { what, n: x.get("n").and_then(|n| n.as_u64()).unwrap_or(1).clamp(1, 60) as u32 }
                 }
                 "gather" => TaskKind::Gather { n: x.get("n").and_then(|n| n.as_u64()).unwrap_or(0).min(200) as u32 },
+                "build" => TaskKind::Build { what: s(x, "what"), thing: x.get("thing").and_then(|n| n.as_i64()) },
                 "act" => TaskKind::Act { steps: x.get("steps").and_then(|y| y.as_array()).cloned().unwrap_or_default().into_iter().take(8).collect() },
                 _ => TaskKind::Words,
             };
@@ -673,7 +680,72 @@ impl Sim {
                 }
                 Some((parsed, 0.9 + due, (p.place() - pos).length() * 0.1))
             }
+            TaskKind::Build { what, thing } => {
+                let Some(id) = thing else {
+                    // Nothing yet: whoever took it on makes a start.
+                    let tried = self.goals.list.iter().find(|g| g.id == goal).map(|g| g.tried).unwrap_or(0.0);
+                    if !self.has_llm || t - tried < 60.0 {
+                        return None;
+                    }
+                    if let Some(gl) = self.goals.list.iter_mut().find(|g| g.id == goal) {
+                        gl.tried = t;
+                    }
+                    return Some((vec![Action::Do { text: format!("make {what}"), on: None, at: None }], 0.8 + due, 0.0));
+                };
+                let (at, r) = self.things.get(*id).map(|th| (th.pos, self.snap.type_of(th.type_id).map(|ty| ty.radius() * th.scale).unwrap_or(1.0)))?;
+                let n = x.claimed.len().max(1);
+                let slot = g(self, Layout::Ring.slot(at, p.front(), r * 0.9, i, n.max(4)));
+                let touch = Action::Gesture { kind: "touch".into(), to: None };
+                let d = (slot - pos).length();
+                if d > 2.5 {
+                    Some((vec![Action::Goto { target: Target::Point(slot.to_array()), run: false }, touch, Action::Wait { secs: 2.5 }], 0.8 + due, d))
+                } else {
+                    Some((vec![touch, Action::Wait { secs: 2.5 }], 0.8 + due, 0.0))
+                }
+            }
             TaskKind::Words => None,
+        }
+    }
+
+    /// Someone they asked to make something has made it: if it is large, it
+    /// is a site, and word of it goes out like any plan.
+    pub(super) fn site_made(&mut self, cid: i64, instance: i64) {
+        let needs = self.cast.get_mut(cid).map(|n| std::mem::take(&mut n.site_needs)).unwrap_or_default();
+        let Some(id) = self.begin_site(cid, instance) else { return };
+        let name = self.thing_name(id);
+        let at = self.things.get(id).map(|t| t.pos).unwrap_or_default();
+        // Their task to make it, if they had one.
+        let mine = self.plans.list.iter().filter(|p| p.open()).find_map(|p| p.tasks.iter().position(|x| x.claimed.contains(&cid) && matches!(x.kind, TaskKind::Build { thing: None, .. })).map(|i| (p.id, i)));
+        if let Some((plan, task)) = mine {
+            let clear = self.clear_of(at);
+            if let Some(p) = self.plans.get_mut(plan) {
+                p.clear = p.clear.max(clear);
+                if p.place_name.is_empty() {
+                    p.place = at.to_array();
+                }
+                if let TaskKind::Build { thing, .. } = &mut p.tasks[task].kind {
+                    *thing = Some(id);
+                }
+                // It is theirs who meant to have it built.
+                let by = ActorId::Npc(p.by).code();
+                if let Some(th) = self.things.get_mut(id) {
+                    th.origin.owner = Some(by);
+                }
+            }
+            return;
+        }
+        let mut tasks: Vec<Value> = needs.iter().map(|(what, n)| json!({ "text": format!("bring {what}"), "kind": "count", "what": what, "n": n })).collect();
+        let after: Vec<usize> = (0..tasks.len()).collect();
+        tasks.push(json!({ "text": format!("build the {name}"), "kind": "build", "what": name, "thing": id, "after": after }));
+        if let Some(plan) = self.start_plan(cid, &json!({ "what": format!("build the {name}"), "tasks": tasks })) {
+            if let Some(p) = self.plans.get_mut(plan) {
+                p.place = at.to_array();
+                p.place_name = name;
+            }
+            let clear = self.clear_of(at);
+            if let Some(p) = self.plans.get_mut(plan) {
+                p.clear = clear;
+            }
         }
     }
 
@@ -778,6 +850,32 @@ impl Sim {
                     let whole = x.role.eq_ignore_ascii_case("everyone");
                     !x.done_by.is_empty() && (!whole || x.claimed.iter().all(|c| x.done_by.contains(c)))
                 }
+                TaskKind::Build { thing, .. } => {
+                    let Some(site) = *thing else { continue };
+                    let Some(at) = self.things.get(site).map(|th| th.pos) else {
+                        self.lapse(id, "it was lost");
+                        return;
+                    };
+                    if self.things.get(site).is_none_or(|th| th.origin.site.is_none()) {
+                        true
+                    } else {
+                        let r = self.things.get(site).and_then(|th| self.snap.type_of(th.type_id).map(|ty| ty.radius() * th.scale)).unwrap_or(1.0) + 4.0;
+                        let hands: Vec<i64> = x.claimed.iter().copied().filter(|c| self.cast.get(*c).is_some_and(|n| n.here() && !n.a.asleep && (n.a.pos - at).length() < r && !n.plan.iter().any(|a| matches!(a, Action::Goto { .. })))).collect();
+                        let mut finished = false;
+                        for c in &hands {
+                            finished |= self.work_site(site, *c, 1.0);
+                            if finished {
+                                break;
+                            }
+                        }
+                        if !hands.is_empty() {
+                            if let Some(pm) = self.plans.get_mut(id) {
+                                pm.last_work = t;
+                            }
+                        }
+                        finished
+                    }
+                }
                 TaskKind::Words => {
                     if !x.done_by.is_empty() {
                         true
@@ -809,6 +907,9 @@ impl Sim {
                     }
                 }
                 self.event("task_done", Some(ActorId::Npc(p.by)), None, format!("{name} ({}): done", p.what), Some(place), json!({ "plan": id, "task": i }));
+                if matches!(x.kind, TaskKind::Build { .. }) {
+                    self.consume_brought(&p);
+                }
                 if let TaskKind::Count { what, .. } = &x.kind {
                     self.face_them(&p, what, (x.layout, 0.0));
                 }
@@ -825,6 +926,19 @@ impl Sim {
         let waiting = p.when.is_some_and(|w| t < w);
         if !changed && !waiting && t - p.last_work > stale * if p.standing { 3.0 } else { 1.0 } {
             self.lapse(id, "nobody saw it through");
+        }
+    }
+
+    /// What was brought for it has gone into it.
+    fn consume_brought(&mut self, p: &Plan) {
+        for x in &p.tasks {
+            let TaskKind::Count { what, n } = &x.kind else { continue };
+            let room = (*n as f32).sqrt() * 2.0;
+            for tg in self.counted(p, what, room).into_iter().take(*n as usize) {
+                if let Some(id) = self.liven(&tg) {
+                    self.things.remove(id);
+                }
+            }
         }
     }
 

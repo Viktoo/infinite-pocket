@@ -214,6 +214,9 @@ impl Sim {
             return;
         }
         let t = self.t;
+        if let Some(n) = self.cast.get_mut(cid) {
+            n.last_craft = Some(craft.to_string());
+        }
         let id = self.ideas.intern(craft, Some(cid), t, true);
         if self.ideas.conviction(cid, id) < 0.6 {
             self.ideas.hold(cid, id, 0.6, t, None);

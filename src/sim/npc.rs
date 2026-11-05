@@ -225,6 +225,10 @@ pub struct Npc {
     /// Who they mean to ask to share their life, and until when; whether they have asked.
     pub courting: Option<(i64, f64)>,
     pub court_asked: bool,
+    /// The craft they last exercised, and what the thing they are making
+    /// needs brought to it (see `sites`).
+    pub last_craft: Option<String>,
+    pub site_needs: Vec<(String, u32)>,
 }
 
 impl Npc {
@@ -397,6 +401,8 @@ impl Cast {
             shaken: false,
             courting: None,
             court_asked: false,
+            last_craft: None,
+            site_needs: Vec::new(),
             mission: None,
             asked_by: None,
             helping: None,

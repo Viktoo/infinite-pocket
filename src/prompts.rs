@@ -436,7 +436,8 @@ Each task: {"text": "a few words anyone could understand", "role": "" (anyone) |
   "kind": "gather", "n": 0: people come and stand at the place at the time set (0: as many as come; "layout" says how they stand)
   "kind": "act", "steps": [ steps in the planner's language: {"do": "say", "text": "…"}, {"do": "gesture", "kind": "bow"}, {"do": "do", "text": "hang lanterns on the gazebo"}, {"do": "give", "to": "…"}, {"do": "dig", "at": "…"} … ]: things done, by whoever has the role (with "everyone", all those present at once)
   "kind": "words": anything else; whoever takes it works out how.
-Keep to what the words ask: no more than a handful of tasks for something small, up to sixteen for something large. Say things in this place's own terms. "standing": true only for something that goes on and on with no end (its tasks with "every")."#;
+Keep to what the words ask: no more than a handful of tasks for something small, up to sixteen for something large. Say things in this place's own terms.   "kind": "build", "what": "a palisade along the east side": something large that goes up over time, worked on by whoever comes
+"standing": true only for something that goes on and on with no end (its tasks with "every")."#;
 
 pub const SUMMARY_TASK: &str = "Update this character's private memory summary. Write at most 120 words in the first person, covering what they know and feel about the traveler (the player), promises, recurring topics, and notable things they witnessed. Keep the important older points. Plain text only.";
 
@@ -446,7 +447,7 @@ pub const INTERPRET_TASK: &str = r#"You are the physics and common sense of a sm
   "changes": [ { "target": "held" | "target", "props": { "<property>": number }, "state": { "s0": number } } ],
   "create": [ { "name": "new thing", "replace": "held" | "target" | null, "description": "looks, materials", "size_m": [w, h, d], "props": { "<property>": number } } ],
   "remove": [ "held" | "target" ],
-  "make": [ { "text": "what to make and where, in words, e.g. a stone well by the path" } ],
+  "make": [ { "text": "what to make and where, in words, e.g. a stone well by the path", "materials": [ { "what": "log", "n": 6 } ] } ],
   "cut": [ { "target": "target", "size_m": 0.25, "shape": "round" | "square" } ],
   "ground": [ { "depth_m": 2, "wide_m": 3, "long_m": null, "sides": "sheer" | "sloped", "way": "" | "canal" | "road" | "causeway" | "tunnel" | …, "color": [r,g,b] or null, "fill": false } ],
   "reshape": [ { "target": "target", "name": "a new name for the changed thing, different from its current name, e.g. slate cottage with the door open", "change": "what changes about its shape, precisely", "with": "held" | null } ],
@@ -469,7 +470,7 @@ pub const INTERPRET_TASK: &str = r#"You are the physics and common sense of a sm
   - "someone": a person with a skill they lack (a herbalist for a potion, a smith for a blade)
   - "time": an hour it can only be done at (at night, at dawn); give "hour" 0–23
   If something in "around" fits (a taco truck has a grill, a smithy has a forge), give its exact name from the list, without the distance or tags; otherwise say what it is in a few words. Nearby is fine: the character walks there.
-- Decide from the words whether they change what they point at or make something new; the target is only a hint. "Make a stool", "a lighthouse on that hill", "build a fence here" are "make" (it is placed where they look), even when a thing is pointed at. "Fix the roof", "open it", "remove the cover", "add this stick to the wall" change the target. "Carve a bowl from this log" makes from it: "create" with "replace": "target". "make" is for things that stand in the world (buildings, furniture, structures, landmarks); "create" is for small loose things that come from the deed (a piece that comes off, a carving, a spark).
+- Decide from the words whether they change what they point at or make something new; the target is only a hint. "Make a stool", "a lighthouse on that hill", "build a fence here" are "make" (it is placed where they look), even when a thing is pointed at. "Fix the roof", "open it", "remove the cover", "add this stick to the wall" change the target. "Carve a bowl from this log" makes from it: "create" with "replace": "target". "make" is for things that stand in the world (buildings, furniture, structures, landmarks; a character's large ones go up over time, and "materials" says what must be brought for it, things as big as a cat or bigger, or nothing); "create" is for small loose things that come from the deed (a piece that comes off, a carving, a spark).
 - The world only shows what your changes do, never what the narration says. If the target visibly changes form (something on it is removed, opened, broken off, added, bent, dug), you must change its shape with "cut" or "reshape"; props alone change nothing you can see.
 - Changing a thing's shape happens where it was touched ("touched_at", in the thing's own coordinates):
   - "cut": take a piece out (punch a hole, dig, bite, chip, carve a notch). size_m is the radius in metres; a cut deeper than a wall is thick goes right through. It shows at once; the engine places it, you only say how big.

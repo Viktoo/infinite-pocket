@@ -107,7 +107,8 @@ impl Sim {
         }
         let stands: Vec<String> = stands.into_iter().map(|(k, n)| if n > 1 { format!("{n} {k}") } else { k }).take(40).collect();
         let people: Vec<String> = self.neighbours(cid).into_iter().filter(|o| *o != cid).filter_map(|o| self.cast.get(o).map(|n| n.name().to_string())).take(40).collect();
-        Some(format!("What stands around here: {}.\nWho lives here: {}.", if stands.is_empty() { "nothing much".into() } else { stands.join(", ") }, if people.is_empty() { "only you".into() } else { people.join(", ") }))
+        let building = self.sites_line(home).map(|l| format!("\nGoing up: {l}.")).unwrap_or_default();
+        Some(format!("What stands around here: {}.{building}\nWho lives here: {}.", if stands.is_empty() { "nothing much".into() } else { stands.join(", ") }, if people.is_empty() { "only you".into() } else { people.join(", ") }))
     }
 
     /// What a decision says about their mind: a habit taken up, a feeling.

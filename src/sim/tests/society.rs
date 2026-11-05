@@ -452,3 +452,98 @@ fn the_dead_are_carried_and_buried_with_a_few_words() {
     assert!(plan.people.contains(&ada) && plan.people.contains(&ben) && plan.people.contains(&dot));
     sound(&s);
 }
+
+/// What someone large makes goes up over time: cut away above how far it has
+/// come, in collision and on screen alike. Two raise it faster than one. Left
+/// half built, it stays so across a save. Finished, it is whole.
+#[test]
+fn something_large_goes_up_over_time_and_survives_a_save() {
+    let w = world_with("site", 93, bare());
+    let p = flat_spot(&w, 30.0);
+    let ada = add_char(&w, "Ada", "kind and crafty, a carpenter", &["Ben: dear friend"], p);
+    let ben = add_char(&w, "Ben", "kind", &["Ada: dear friend"], p + Vec3::new(4.0, 0.0, 0.0));
+    let hut = fixture("sims/hut.js").replacen("name: \"wooden hut\"", "name: \"long house\"", 1);
+    let script = move |w: &W| {
+        let hut = hut.clone();
+        Llm::scripted(w.db.clone(), Arc::new(move |sys: &str, msgs: &[Msg]| {
+            let user = msgs.last().map(|m| m.text.as_str()).unwrap_or("");
+            if sys.contains("You decide what a character") {
+                if user.contains("\"event\": \"reflect\"") && user.contains("\"character\": \"Ada\"") {
+                    return r#"{"goal": "", "steps": [], "plan": {"what": "raise a long house", "tasks": [{"text": "build it", "kind": "build", "what": "a long house"}]}}"#.into();
+                }
+                return r#"{"goal": "", "steps": []}"#.into();
+            }
+            if sys.contains("physics and common sense") {
+                return r#"{"narration": "Ada lays out the first posts.", "practice": "carpentry", "make": [{"text": "a long house"}]}"#.into();
+            }
+            if user.contains("is making something in the world") {
+                return format!("```json\n{{\"summary\": \"it\", \"reuse\": null, \"placements\": [{{\"right\": 0, \"forward\": 6}}]}}\n```\n```js\n{hut}\n```");
+            }
+            r#"{"lines": []}"#.into()
+        }))
+    };
+    let mut s = session(&w, 93, Some(script(&w)));
+    s.sim.player.pos = p + Vec3::new(0.0, 0.0, 30.0);
+    let day = crate::render::sky::DAY_SECONDS;
+    s.sim.t = day * 1.33;
+    let all = record(&mut s);
+    let site = |s: &Session| s.sim.things.live().find(|t| t.origin.site.is_some()).map(|t| (t.id, t.origin.site.clone().unwrap()));
+    assert!(run_until(&mut s, 900.0, |s| site(s).is_some()), "it was begun: {:?}", of(&all, "plan_started"));
+    assert_eq!(s.sim.plans.list[0].tasks.len(), 1);
+    assert!(matches!(s.sim.plans.list[0].tasks[0].kind, crate::sim::plans::TaskKind::Build { thing: Some(_), .. }), "the task knows its site");
+    let (id, _) = site(&s).unwrap();
+    let solid_at = |s: &Session, y: f32| {
+        let th = s.sim.things.get(id).unwrap();
+        let ty = s.sim.snap.type_of(th.type_id).unwrap().clone();
+        let g = crate::sim::render::thing_inst(th, &ty, [0.0; 4]);
+        g.sdf(&ty.ct, th.pos + Vec3::new(2.0, y, 0.0)) < 0.2
+    };
+    // Barely begun, there are no walls at head height.
+    assert!(!solid_at(&s, 1.8), "not up yet");
+    assert!(run_until(&mut s, 900.0, |s| site(s).is_some_and(|(_, x)| x.progress > 0.5)), "work goes on: {:?}", site(&s));
+    assert!(solid_at(&s, 0.5), "the lower part stands");
+    s.save();
+    let saved = site(&s).unwrap().1.progress;
+    drop(s);
+    let mut s = session(&w, 94, Some(script(&w)));
+    let back = site(&s).expect("still a site after a load");
+    assert!((back.1.progress - saved).abs() < 0.05);
+    assert!(run_until(&mut s, 1200.0, |s| site(s).is_none()), "finished");
+    let th = s.sim.things.get(id).unwrap();
+    assert!(th.shape.cuts.is_empty(), "whole");
+    assert!(s.sim.skills_line(ada).is_some_and(|l| l.contains("carpentry")), "Ada's hands learned");
+    assert_eq!(th.origin.owner, Some(ActorId::Npc(ada).code()));
+    let _ = ben;
+    sound(&s);
+}
+
+/// A closed wall holds: a night walker can't get at the one behind it.
+#[test]
+fn a_closed_wall_stops_a_walker() {
+    let w = world_with("wall", 94, bare());
+    let p = flat_spot(&w, 40.0);
+    let ring = add_type(&w, r#"export const meta = { name: "ring wall", bounds: [8.0, 4.0, 8.0], tags: ["building"], props: { mass: 5000 } };
+export function sdf(x, y, z, k) { return max(abs(sqrt(x * x + z * z) - 7.0) - 0.6, abs(y - 2.0) - 2.0); }
+export function color(x, y, z, k) { return rgb(120, 110, 100); }
+"#);
+    place(&w, ring, p, 0.0);
+    let mut s = session(&w, 94, None);
+    s.sim.cfg.difficulty = 1;
+    s.sim.player.pos = ground(&w, p.x, p.z);
+    s.sim.t = before_dusk(1.0, 2.0);
+    let all = record(&mut s);
+    s.run(6.0, 0.1);
+    let dark = the_dark(&s);
+    assert!(!dark.is_empty());
+    for id in s.sim.cast.npcs.iter().filter(|n| n.species.hostile).map(|n| n.def.id).collect::<Vec<_>>() {
+        s.sim.cast.get_mut(id).unwrap().a.pos = p + Vec3::new(300.0, 0.0, 300.0);
+        s.sim.cast.get_mut(id).unwrap().think_at = f64::MAX;
+    }
+    let out = ground(&w, p.x + 18.0, p.z);
+    s.sim.cast.get_mut(dark[0]).unwrap().a.pos = out;
+    s.run(150.0, 0.1);
+    let at = s.sim.cast.get(dark[0]).unwrap().a.pos;
+    let flat = Vec3::new(at.x - p.x, 0.0, at.z - p.z).length();
+    assert!(flat > 6.5, "it never got inside: {flat:.1} m");
+    assert!(of(&all, "touched").is_empty(), "nor reached them");
+}

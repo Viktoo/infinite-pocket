@@ -33,6 +33,9 @@ pub struct Origin {
     /// Whose it is, by actor code (see `claims`); nobody's, if none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<i64>,
+    /// Still being built (see `sites`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<super::sites::Site>,
 }
 
 /// One change to what a thing is (cut, reshaped), and by whom.

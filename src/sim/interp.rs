@@ -107,6 +107,21 @@ pub struct NewBeing {
 pub struct MakeFx {
     /// What to make and where, in words ("a stone well by the path").
     pub text: String,
+    /// What it takes, for a character building something large: brought to
+    /// where it stands, and used up.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub materials: Vec<MaterialFx>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct MaterialFx {
+    pub what: String,
+    #[serde(default = "one")]
+    pub n: u32,
+}
+
+fn one() -> u32 {
+    1
 }
 
 /// Cut a piece out of a thing at the spot that was touched.
@@ -875,6 +890,11 @@ impl Sim {
         }
         for m in fx.make.iter().take(1) {
             if !m.text.trim().is_empty() {
+                if let ActorId::Npc(c) = p.actor {
+                    if let Some(n) = self.cast.get_mut(c) {
+                        n.site_needs = m.materials.iter().take(4).map(|x| (x.what.clone(), x.n.clamp(1, 30))).collect();
+                    }
+                }
                 match self.create(p.actor, m.text.trim().to_string(), p.aim) {
                     Ok(o) => waits.extend(o.pending),
                     Err(e) => why.push(e.to_string()),
@@ -1447,6 +1467,9 @@ impl Sim {
             self.event("create_failed", Some(who), None, format!("{maker} couldn't make it"), None, json!({}));
             return;
         };
+        if let ActorId::Npc(c) = who {
+            self.site_made(c, first);
+        }
         let placed = self.snap.instances.iter().find(|p| p.id == first).and_then(|p| self.snap.type_of(p.type_id).map(|t| (t.clone(), p.pos, p.scale)));
         let (name, pos) = placed.as_ref().map(|(t, p, _)| (t.name().to_string(), *p)).unwrap_or(("thing".into(), self.player.pos));
         // The traveler's things appear out of nowhere; a character's are made by hand.
