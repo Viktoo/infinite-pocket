@@ -460,6 +460,7 @@ flowchart LR
 | Watch motion as a clip | `pocket record FILE --at 0,0,90 [--to 20,0,90 \| --follow ID] --seconds 8 --out DIR [--webp] [--speed 100 --loop 30]` |
 | **Act** as anyone | `pocket act FILE --as Mara '{"do": "hold", "target": {"name": "stick"}}'`, or `--stdin` for one command per line |
 | **Measure** a day of life | `pocket sim FILE --hours 24 --seed 5 [--events out.jsonl] [--no-llm] [--save]` |
+| Read what has happened in a world, place by place | `pocket chronicle FILE` |
 | Read a run back / check it replays | `pocket sim --replay out.jsonl --kinds ignited,caught` / `pocket sim FILE --hours 3 --verify` |
 | Hear it | `pocket listen --demo --out DIR`, `pocket listen FILE --species wolf`, `pocket listen FILE --at 0,0,90 --walk --calls` |
 | Measure speed | `pocket bench FILE`, `pocket gpubench FILE --at 0,0,90 [--breakdown] [--ab 32 --shots DIR]`, `pocket shaderbench FILE [--types N]` (shader build, uncached), `pocket selftest` |
@@ -592,7 +593,7 @@ the earth). See [physics.md](physics.md) and [levels.md](levels.md).
   camera-centred heightmap (512², rebuilt on the GPU every 24 m), near land from a fine
   one (12.5 cm cells). Sun and moon with soft shadows, sky light, ambient occlusion,
   fog, stars, water with reflections, animated flames and up to 8 point lights at
-  night. One game day is 20 real minutes.
+  night. One game day is an hour of real time.
 - **Screen** (`src/term.rs`, `src/window/`). Every screen draws into a grid of text
   cells plus soft shapes (panels, pills, keycaps) and free text over it. The window
   scales the world frame up, then draws cells, shapes and words (titles in Fraunces,
@@ -609,7 +610,8 @@ same kind of body), live things, rules and minds. It runs in the game, headless 
 |---|---|
 | up to 220 m | everything, every frame |
 | up to 512 m | characters at 2 ticks a second, still able to ask the AI |
-| beyond | frozen, or caught up on rules alone when you return |
+| beyond, with someone of the same settlement in range | as above: a settlement runs whole |
+| beyond | bodies stay put, but work gets done, young come and the day is written down; rules frozen, or caught up when you return |
 
 **Things**
 
@@ -667,6 +669,34 @@ same kind of body), live things, rules and minds. It runs in the game, headless 
   seeded from who people are and changed by what they do. Shared activities are made
   from primitives: catch is throw plus catch, carrying a log is two holds on something
   too heavy for one, a hug is a gesture both agree to.
+- *Feeling* (`feeling.rs`). Seeing someone hurt moves people by who they care about:
+  fear, anger, or both, by their nature and how the two compare. Whoever's anger
+  outweighs their fear goes at the one who did it, whoever that is. Awe comes from
+  seeing what nobody here can do.
+- *Thinking it over* (`reflect.rs`). Once a day, or soon after being shaken, a person is
+  asked what they want and what bothers them about this place. It lands as aims,
+  feelings, ideas, plans, or habits: goals that come round at an hour of the day and
+  wear away if missed.
+- *Bonds and lives* (`life.rs`). Anyone may come to want someone, go and ask, and be
+  answered. Children come to bonded people, grow up and say who they became; everyone
+  ages. Bonds and births are between grown bodies only, by the engine's own rule.
+- *Ideas* (`ideas.rs`). Sentences in heads. They pass in talk by trust and by seeing
+  them practised, change as they are retold, and fade unless attended to. Culture is
+  their count among those who live together; a skill is an idea of how with practice
+  on it. The engine counts them and never reads them.
+- *Plans* (`plans.rs`). A goal many share: tasks in order, at a place, maybe for a time.
+  Word travels; whoever hears may take part, by how they feel, and a part taken is an
+  ordinary goal. Tasks ask for so many things at the place (set out in rows or a ring),
+  so many people gathered, steps done, something built, or a place fought. A plan with no
+  end, whose tasks come round daily, is all a shop or a guild is.
+- *Sites* (`sites.rs`). What a character makes that is large goes up over time, cut away
+  above how far it has come, and stays half built if left.
+- *Claims* (`claims.rs`). "X is held to be Y", in any words, is worth the share of people
+  who hold it. What is whose matters: taking it is seen, buying it passes it on, and what
+  is yours you may lock.
+- *Places* (`chronicle.rs`). Whoever's homes lie together are a place with a daily page
+  of what happened (`pocket chronicle FILE`). Out of sight it goes on by numbers. See
+  [society-plan.md](society-plan.md).
 - *Memory* (`src/brain.rs`). Every exchange is stored. Talk is built from the world,
   the person, a rolling summary, the most relevant memories, what the region knows, and
   what is around right now.

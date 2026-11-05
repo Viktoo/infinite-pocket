@@ -494,6 +494,10 @@ impl Sim {
         // A world at peace: the traveler can be shoved, not wounded, by its people.
         let shoved = self.cfg.difficulty == 0 && !matches!(o, ActorId::Npc(_)) && matches!(b.by, Some(w @ ActorId::Npc(_)) if !self.of_the_dark(w));
         let hurt = if shoved { 0.0 } else { b.hurt * (1.0 - self.protection(o)) };
+        // A blow struck lets some of it out.
+        if let Some(w) = b.by.filter(|w| *w != o) {
+            self.social.add_anger(w, o, -0.15);
+        }
         // Whoever dealt it (a blast nobody set off is the world's doing).
         let by = b.by.unwrap_or(o);
         let died = self.wound(o, hurt, by, &b.how);

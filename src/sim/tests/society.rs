@@ -737,3 +737,45 @@ fn two_places_come_to_blows() {
     assert!(of(&all, "struck").iter().any(|e| matches!(e.actor, Some(ActorId::Npc(c)) if theirs.contains(&c))) || run_until(&mut s, 120.0, |_| of(&all, "struck").iter().any(|e| matches!(e.actor, Some(ActorId::Npc(c)) if theirs.contains(&c)))), "and were struck back");
     sound(&s);
 }
+
+/// A blow by accident between two who love each other is forgiven, not
+/// answered; a quarrel between two someone loves is not theirs to join. (First
+/// found in Maple Cove, where a thrown basket ended in a beating.)
+#[test]
+fn those_who_love_each_other_dont_come_to_blows_by_reflex() {
+    let w = world_with("love", 101, bare());
+    let p = flat_spot(&w, 30.0);
+    let owen = add_char(&w, "Owen", "brave and bold", &["Grace: wife"], p);
+    let grace = add_char(&w, "Grace", "brave and bold", &["Owen: husband"], p + Vec3::new(1.5, 0.0, 0.0));
+    let pip = add_being(&w, "Pip", "dog", &["Owen: owner", "Grace: owner"], p + Vec3::new(0.0, 0.0, 3.0));
+    let far = add_char(&w, "Zed", "brave and bold", &[], p + Vec3::new(-2.0, 0.0, -2.0));
+    let mut s = session(&w, 101, None);
+    s.sim.cfg.hunting = true;
+    s.sim.player.pos = p + Vec3::new(0.0, 0.0, 30.0);
+    s.sim.t = crate::render::sky::DAY_SECONDS * 1.4;
+    let all = record(&mut s);
+    s.sim.take_blow(crate::sim::tool::Blow { by: Some(ActorId::Npc(owen)), to: ActorId::Npc(grace), hurt: 0.1, push: Vec3::ZERO, how: "hit by a thrown basket".into(), told: "Owen hit Grace with a thrown basket".into(), felt: String::new(), weapon: None, mass: 2.0, speed: 5.0, motion: "thrown" });
+    s.run(120.0, 0.1);
+    let struck = of(&all, "struck");
+    assert_eq!(struck.len(), 1, "nobody answered it: {:?}", struck.iter().map(|e| e.text.clone()).collect::<Vec<_>>());
+    assert!(!s.sim.cast.get(grace).unwrap().dead);
+    let _ = (pip, far);
+}
+
+/// A stranger who hurts someone gets a few blows, not a killing: anger lets
+/// out as it lands, and people stop when the other has had enough.
+#[test]
+fn a_fight_stops_short_of_a_killing() {
+    let w = world_with("fight", 102, bare());
+    let p = flat_spot(&w, 30.0);
+    let ada = add_char(&w, "Ada", "brave and bold", &[], p);
+    let zed = add_char(&w, "Zed", "timid, nervous", &[], p + Vec3::new(1.2, 0.0, 0.0));
+    let mut s = session(&w, 102, None);
+    s.sim.cfg.hunting = true;
+    s.sim.player.pos = p + Vec3::new(0.0, 0.0, 30.0);
+    s.sim.t = crate::render::sky::DAY_SECONDS * 1.4;
+    s.sim.take_blow(crate::sim::tool::Blow { by: Some(ActorId::Npc(zed)), to: ActorId::Npc(ada), hurt: 0.4, push: Vec3::ZERO, how: "hit by Zed".into(), told: "Zed hit Ada".into(), felt: String::new(), weapon: None, mass: 2.0, speed: 5.0, motion: "fist" });
+    s.run(300.0, 0.1);
+    assert!(!s.sim.cast.get(zed).unwrap().dead, "Zed lives");
+    assert!(s.sim.social.anger(ActorId::Npc(ada), ActorId::Npc(zed)) < 0.5);
+}

@@ -101,7 +101,11 @@ impl Sim {
         if self.of_the_dark(w) || w == by {
             return 0.0;
         }
-        let care = if w == victim { 1.0 } else { (self.care_for(w, victim) - 0.5 * self.care_for(w, by).max(0.0)).max(0.0) };
+        // Who did it counts for as much as who it was done to: a blow from
+        // someone dear hurts, and is forgiven; a quarrel between two they love
+        // is nobody's to join.
+        let dear = self.care_for(w, by).max(0.0);
+        let care = if w == victim { 1.0 - 0.9 * dear } else { (self.care_for(w, victim) - dear).max(0.0) };
         if care <= 0.0 {
             return 0.0;
         }
@@ -120,7 +124,8 @@ impl Sim {
     /// own nature, the other's size, who is armed.
     pub fn defiant(&self, me: ActorId, o: ActorId) -> bool {
         let anger = self.social.anger(me, o);
-        if anger < ANGRY || self.of_the_dark(me) {
+        // It takes more to raise a hand to someone dear: to one's own, more than anger can be.
+        if anger < ANGRY + self.care_for(me, o).max(0.0) * 0.8 || self.of_the_dark(me) {
             return false;
         }
         let brave = self.brave_of(me);
@@ -139,8 +144,22 @@ impl Sim {
             .filter(|o| self.actor(*o).is_some_and(|a| (a.pos - pos).length() < CONFRONT))
             .filter(|o| !(*o == ActorId::Player && self.fallen()))
             .map(|o| (o, self.social.anger(me, o)))
-            .filter(|(o, a)| *a >= ANGRY && self.defiant(me, *o))
+            .filter(|(o, a)| *a >= ANGRY && self.defiant(me, *o) && !self.had_enough(*o, *a))
             .max_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// Beaten down far enough, unless the anger is past reason: people stop.
+    /// Nobody stops for the dark's own.
+    fn had_enough(&self, o: ActorId, anger: f32) -> bool {
+        if self.of_the_dark(o) || anger > 0.9 {
+            return false;
+        }
+        let health = match o {
+            ActorId::Npc(c) => self.cast.get(c).and_then(|n| n.props.get(super::props::P_HEALTH).copied()).unwrap_or(1.0),
+            ActorId::Player => self.health(),
+            ActorId::Traveler(_) => 1.0,
+        };
+        health < 0.5
     }
 
     /// One turn of going at someone they are angry at: a shout first, then

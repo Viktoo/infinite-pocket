@@ -1144,7 +1144,7 @@ impl Sim {
         // What they saw lately that mattered most to them (whatever it was:
         // nothing here lists what counts as news); something big stays news
         // for longer.
-        let fresh = |n: &super::npc::Npc| n.news.iter().filter(|(at, _, imp)| *imp >= 0.3 && t - at < 600.0 * (1.0 + 2.0 * *imp as f64)).cloned().collect::<Vec<_>>();
+        let fresh = |n: &super::npc::Npc| n.news.iter().filter(|(at, _, imp)| *imp >= 0.45 && t - at < 600.0 * (1.0 + 2.0 * *imp as f64)).cloned().collect::<Vec<_>>();
         let mine = self.cast.get(a).map(fresh).unwrap_or_default();
         let theirs = self.cast.get(b).map(fresh).unwrap_or_default();
         let seen = mine.iter().max_by(|x, y| x.2.total_cmp(&y.2).then(x.0.total_cmp(&y.0)));

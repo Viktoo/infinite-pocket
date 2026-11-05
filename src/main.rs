@@ -83,6 +83,7 @@ const USAGE: &str = "Infinite Pocket — living worlds, written as code
   pocket sim --replay out.jsonl [--from T] [--kinds ignited,caught]
   pocket act FILE --as player|ID|NAME '{\"do\": \"hold\", \"target\": {\"name\": \"stick\"}}' [--run SECS] [--dry]
   pocket act FILE --stdin                one JSON command per line (actions, inspect, look, run)
+  pocket chronicle FILE    what has happened in a world, place by place
   pocket inspect FILE player|npc:ID|thing:ID|instance:ID|cell:X,Z|NAME   (or --look [--as WHO])
   pocket listen --play | --demo | FILE [--species NAME | --at x,z,yawDeg --walk --calls]   hear it (WAVs)
   pocket check TYPE.js                   validate an object type module (steps 1-4)
