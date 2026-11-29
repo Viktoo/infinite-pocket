@@ -361,10 +361,16 @@ async fn run(ctx: Ctx, cmd: Cmd) {
             let _ = ctx.events.send(Event::Building(-1));
         }
         Cmd::Interpret { id, actor, text, context } => {
-            let result = interpret(&ctx, &actor, &text, &context).await.map_err(|e| {
-                crate::log::error(format!("interpret '{text}' failed: {e:#}"));
-                short(&e.to_string())
-            });
+            let result = match interpret(&ctx, &actor, &text, &context).await {
+                Ok(mut v) => {
+                    new_kinds(&ctx, &mut v).await;
+                    Ok(v)
+                }
+                Err(e) => {
+                    crate::log::error(format!("interpret '{text}' failed: {e:#}"));
+                    Err(short(&e.to_string()))
+                }
+            };
             let _ = ctx.events.send(Event::Interpreted { id, result });
         }
         Cmd::Chat { a, b, context } => {
@@ -883,6 +889,60 @@ async fn species_from(ctx: &Ctx, system: &str, list: &[Value], max: usize) -> (V
         }
     }
     (types, names)
+}
+
+/// A deed that brings to life a kind the world has none of (a frog, a
+/// cancer cell in a dragon's gut): its species is written, body first, and
+/// committed before the deed lands, so the beings it makes are of it.
+async fn new_kinds(ctx: &Ctx, v: &mut Value) {
+    let book = crate::world::species::SpeciesBook::load(&ctx.db.with(|c| crate::db::species_rows(c)).unwrap_or_default(), None);
+    let fresh = kinds_to_write(v, &book);
+    if fresh.is_empty() {
+        return;
+    }
+    let _ = ctx.events.send(Event::Building(1));
+    let system = prompts::builder_system(&ctx.universe(), &ctx.vocab());
+    let (bodies, names) = species_from(ctx, &system, &fresh, 1).await;
+    if !names.is_empty() {
+        let summary = format!("new kind of being: {}", names.join(", "));
+        let req = |new_types| CommitRequest { kind: "species", summary: summary.clone(), new_types, placements: vec![], nudge: true, region: None, look: None };
+        let snap = match ctx.commit(req(bodies)).await {
+            Ok(ok) => Some(ok.snapshot),
+            Err(d) => {
+                // Its body wouldn't go in: it stands on the generic one.
+                crate::log::error(format!("{summary}: body failed: {}", format_diags(&d)));
+                for n in &names {
+                    if let Some(mut sp) = crate::world::species::SpeciesBook::load(&ctx.db.with(|c| crate::db::species_rows(c)).unwrap_or_default(), None).get(n).map(|s| (**s).clone()) {
+                        sp.body = if sp.mind == crate::world::species::Mind::Sapient { "figure".into() } else { "quadruped".into() };
+                        if let Ok(j) = serde_json::to_string(&sp) {
+                            let _ = ctx.db.with(|c| crate::db::put_species(c, &sp.name, &j));
+                        }
+                    }
+                }
+                ctx.commit(req(vec![])).await.ok().map(|ok| ok.snapshot)
+            }
+        };
+        if let Some(snap) = snap {
+            let _ = ctx.events.send(Event::Flip { snap, region: None });
+        }
+    }
+    let _ = ctx.events.send(Event::Building(-1));
+}
+
+/// The new species a deed's answer describes that are worth writing: one
+/// the world doesn't have yet that a being it makes is of. Taken out of
+/// the answer either way.
+fn kinds_to_write(v: &mut Value, book: &crate::world::species::SpeciesBook) -> Vec<Value> {
+    let Some(list) = v.as_object_mut().and_then(|o| o.remove("new_species")).and_then(|x| x.as_array().cloned()) else { return vec![] };
+    let wanted: Vec<String> = v.get("beings").and_then(|b| b.as_array()).map(|a| a.iter().map(|b| s(b, "species").trim().to_lowercase()).collect()).unwrap_or_default();
+    list.into_iter()
+        .filter(|sp| {
+            let n = s(sp, "name").trim().to_lowercase();
+            let p = s(sp, "plural").trim().to_lowercase();
+            !n.is_empty() && book.get(&n).is_none() && wanted.iter().any(|w| *w == n || (!p.is_empty() && *w == p))
+        })
+        .take(1)
+        .collect()
 }
 
 /// A species still on a generic body gets its own, written from it: stored
@@ -1840,7 +1900,7 @@ async fn interpret(ctx: &Ctx, actor: &str, text: &str, context: &str) -> anyhow:
     let system = format!("{}\n\nThe universe:\n{}\n\nProperties this universe knows:\n{}", prompts::INTERPRET_TASK, ctx.universe(), ctx.vocab().describe());
     let user = format!("{actor} does this: \"{text}\"\n\nThe situation (JSON):\n{context}");
     let mut req = Req::new(Role::Character, system, user);
-    req.max_tokens = 1200;
+    req.max_tokens = 2000; // room for a new species
     req.effort = Some("low");
     let reply = ctx.llm.complete(&req, "interpret").await?;
     let mut v = extract_json(&reply)?;
@@ -2148,6 +2208,19 @@ async fn talk(ctx: &Ctx, cid: i64, text: &str, context: &str, history: &[(bool, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_deed_writes_only_a_kind_it_brings_to_life() {
+        let book = crate::world::species::SpeciesBook::load(&[], None);
+        let mut v = serde_json::json!({
+            "beings": [ { "species": "frogs" }, { "species": "dog" } ],
+            "new_species": [ { "name": "Frog", "plural": "frogs", "body": "quadruped" }, { "name": "dog" }, { "name": "newt" } ],
+        });
+        let fresh = kinds_to_write(&mut v, &book);
+        assert_eq!(fresh.iter().map(|x| s(x, "name")).collect::<Vec<_>>(), ["Frog"], "a frog is new and made; a dog is known; no newt is made");
+        assert!(v.get("new_species").is_none());
+        assert!(serde_json::from_value::<crate::sim::interp::InterpEffect>(v).is_ok());
+    }
 
     #[test]
     fn code_blocks_and_tags() {

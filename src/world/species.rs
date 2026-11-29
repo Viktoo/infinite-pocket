@@ -7,6 +7,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+/// A word the game doesn't know ("social": "group") is the usual one, not
+/// a species lost.
+fn or_default<'de, D: serde::Deserializer<'de>, T: Deserialize<'de> + Default>(d: D) -> Result<T, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(T::deserialize(v).unwrap_or_default())
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Mind {
@@ -219,13 +226,13 @@ pub struct Species {
     /// Instance scale: the body's size multiplier.
     #[serde(default = "one")]
     pub size: f32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub mind: Mind,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub speech: Speech,
     #[serde(default)]
     pub diet: Diet,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_default")]
     pub social: Social,
     #[serde(default)]
     pub temper: Temper,
@@ -276,7 +283,7 @@ pub struct Species {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kin_of: Option<String>,
     /// When it is about: always, by day or by night (owls, moths, horrors).
-    #[serde(default, skip_serializing_if = "is_always")]
+    #[serde(default, deserialize_with = "or_default", skip_serializing_if = "is_always")]
     pub active: Active,
     /// What it goes after: a species name, "traveler", "anyone", or "".
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -698,6 +705,12 @@ pub fn sliders(b: &Body, sp: &Species, variety: Option<&Variety>, look: &LookMap
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unknown_word_keeps_the_species() {
+        let sp: Species = serde_json::from_str(r#"{"name": "cancer cell", "body": "blob", "social": "group", "mind": "instinct"}"#).unwrap();
+        assert_eq!((sp.social, sp.mind), (Social::Village, Mind::Instinct));
+    }
 
     #[test]
     fn builtin_species_parse_and_old_looks_read() {
