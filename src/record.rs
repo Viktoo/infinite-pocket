@@ -210,7 +210,7 @@ pub fn record(file: &Path, plan: &Plan, out: &Path) -> Result<u32> {
     result
 }
 
-fn frame(sim: &mut Sim, handle: &mut render::RenderHandle, cam: Camera, plan: &Plan, i: u32, gpu: bool) -> Result<render::Frame> {
+pub(crate) fn frame(sim: &mut Sim, handle: &mut render::RenderHandle, cam: Camera, plan: &Plan, i: u32, gpu: bool) -> Result<render::Frame> {
     let (w, h) = (plan.width, plan.height);
     let aspect = w as f32 / h as f32;
     let drawn = sim.draw(cam.pos, render::VIEW_DIST);

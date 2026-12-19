@@ -91,6 +91,9 @@ pub struct SavedState {
     /// When they last thought over their life.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub reflected: f64,
+    /// Kinds they are angry at, by species name (whoever of that kind comes near).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub foes: std::collections::BTreeMap<String, f32>,
 }
 
 fn is_zero_i(v: &i64) -> bool {

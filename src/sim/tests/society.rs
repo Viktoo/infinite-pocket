@@ -109,6 +109,91 @@ fn anger_fades() {
     assert!(s.sim.social.anger(ActorId::Npc(ola), ActorId::Player) < 0.2);
 }
 
+/// "Set the dogs against the phantoms": the deed is done to every dog
+/// around the traveler, not only the one they point at, and not to a dog far off.
+#[test]
+fn a_deed_on_the_dogs_is_done_to_each_dog_near() {
+    use crate::sim::interp::{BeingFx, InterpEffect, PendingInterp};
+    let w = world_with("flock", 84, bare());
+    let p = flat_spot(&w, 30.0);
+    let rex = add_being(&w, "Rex", "dog", &[], p + Vec3::new(2.0, 0.0, 0.0));
+    let fido = add_being(&w, "Fido", "dog", &[], p + Vec3::new(-2.0, 0.0, 3.0));
+    let far = add_being(&w, "Far", "dog", &[], p + Vec3::new(80.0, 0.0, 0.0));
+    let mut s = session(&w, 84, None);
+    s.sim.store_species(crate::sim::phantom::phantom_species());
+    s.sim.player.pos = p;
+    let pi = PendingInterp { actor: ActorId::Player, text: "set the dogs against the phantoms".into(), held: None, target: None, hit: None, key: String::new(), at: 0.0, aim: None };
+    let foes = [("phantoms".to_string(), 0.9)].into_iter().collect();
+    let fx = InterpEffect { narration: "The dogs bristle.".into(), being: Some(BeingFx { all: Some("dogs".into()), foes, ..Default::default() }), ..Default::default() };
+    s.sim.apply_interp(&pi, &fx);
+    for d in [rex, fido] {
+        assert_eq!(s.sim.cast.get(d).unwrap().foes.get("phantom"), Some(&0.9), "{d}");
+    }
+    assert!(s.sim.cast.get(far).unwrap().foes.is_empty(), "not the dog far off");
+}
+
+/// Someone set against a kind goes at one of them that comes near, with
+/// nothing done to them by it.
+#[test]
+fn a_foe_of_a_kind_goes_at_one_that_comes_near() {
+    let w = world_with("foe", 85, bare());
+    let p = flat_spot(&w, 30.0);
+    let ada = add_char(&w, "Ada", "brave, bold, fearless, a soldier", &[], p);
+    let mut s = session(&w, 85, None);
+    s.sim.cfg.hunting = true;
+    s.sim.t = before_dusk(2.0, 3.0);
+    s.sim.player.pos = p + Vec3::new(200.0, 0.0, 0.0);
+    s.step(0.1);
+    calm(&mut s);
+    let pin = ground(&w, p.x, p.z + 7.0);
+    let ph = s.sim.make_phantom(pin).expect("a phantom");
+    {
+        let n = s.sim.cast.get_mut(ph).unwrap();
+        n.away = false;
+        n.think_at = f64::MAX;
+    }
+    let them = ActorId::Npc(ph);
+    assert!(s.sim.grudge_near(ada).is_none(), "nothing against it yet");
+    s.sim.cast.get_mut(ada).unwrap().foes.insert(crate::sim::phantom::PHANTOM.into(), 0.8);
+    s.sim.cast.get_mut(ada).unwrap().think_at = 0.0;
+    let all = record(&mut s);
+    let mut struck = false;
+    for _ in 0..400 {
+        s.step(0.1);
+        // It stays, by day too: this is about Ada.
+        let n = s.sim.cast.get_mut(ph).unwrap();
+        n.away = false;
+        n.a.pos = pin;
+        n.plan.clear();
+        n.a.task = None;
+        if of(&all, "struck").iter().any(|e| e.actor == Some(ActorId::Npc(ada)) && e.subject.as_deref() == Some(them.key().as_str())) {
+            struck = true;
+            break;
+        }
+    }
+    assert!(struck, "Ada went at it: {:?}", of(&all, "struck"));
+}
+
+/// Hurt in their sleep, someone wakes; their cry wakes whoever sleeps
+/// close by, not one sleeping far off.
+#[test]
+fn a_blow_wakes_the_sleeper_and_their_cry_those_near() {
+    let w = world_with("wake", 86, bare());
+    let p = flat_spot(&w, 30.0);
+    let ada = add_char(&w, "Ada", "calm", &[], p);
+    let bo = add_char(&w, "Bo", "calm", &[], p + Vec3::new(3.0, 0.0, 0.0));
+    let cid = add_char(&w, "Cid", "calm", &[], p + Vec3::new(30.0, 0.0, 0.0));
+    let mut s = session(&w, 86, None);
+    s.sim.player.pos = p + Vec3::new(0.0, 0.0, 20.0);
+    for c in [ada, bo, cid] {
+        s.sim.cast.get_mut(c).unwrap().a.asleep = true;
+    }
+    s.sim.take_blow(crate::sim::tool::Blow { by: Some(ActorId::Player), to: ActorId::Npc(ada), hurt: 0.1, push: Vec3::ZERO, how: "kicked by the traveler".into(), told: "the traveler kicked Ada".into(), felt: String::new(), weapon: None, mass: 4.0, speed: 3.0, motion: "fist" });
+    let asleep = |c: i64| s.sim.cast.get(c).unwrap().a.asleep;
+    assert!(!asleep(ada) && !asleep(bo), "Ada woke, and her cry woke Bo");
+    assert!(asleep(cid), "Cid sleeps on, far off");
+}
+
 /// A planner that answers its "think it over" question from a script, and
 /// has no other ideas.
 fn thinks(w: &W, f: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> Arc<Llm> {

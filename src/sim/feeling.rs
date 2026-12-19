@@ -129,7 +129,7 @@ impl Sim {
     /// Whether `me`'s anger at `o` outweighs what they fear of them: their
     /// own nature, the other's size, who is armed.
     pub fn defiant(&self, me: ActorId, o: ActorId) -> bool {
-        let anger = self.social.anger(me, o);
+        let anger = self.anger_at(me, o);
         // It takes more to raise a hand to someone dear: to one's own, more than anger can be.
         if anger < ANGRY + self.care_for(me, o).max(0.0) * 0.8 || self.of_the_dark(me) {
             return false;
@@ -138,6 +138,18 @@ impl Sim {
         let fear = self.social.fear(me, o).max(if self.of_the_dark(o) { 0.4 } else { 0.0 });
         let gap = (self.mass_of(o) / self.mass_of(me).max(0.1)).sqrt().clamp(0.5, 2.0) * if self.armed(o).is_some() && self.armed(me).is_none() { 1.3 } else { 1.0 };
         anger * (0.4 + brave) > fear * (1.4 - brave) * gap
+    }
+
+    /// How angry `me` is at `o`: at them, or at their kind (a foe's species).
+    pub fn anger_at(&self, me: ActorId, o: ActorId) -> f32 {
+        let own = self.social.anger(me, o);
+        let (ActorId::Npc(c), ActorId::Npc(oc)) = (me, o) else { return own };
+        let (Some(n), Some(on)) = (self.cast.get(c), self.cast.get(oc)) else { return own };
+        if n.foes.is_empty() {
+            return own;
+        }
+        let kind = n.foes.get(&on.species.name).copied().unwrap_or(0.0);
+        own.max(kind)
     }
 
     /// Who, near, they are most angry at and dare go at.
@@ -149,7 +161,7 @@ impl Sim {
             .filter(|o| *o != me && !matches!(o, ActorId::Npc(c) if self.cast.get(*c).is_none_or(|n| !n.here())))
             .filter(|o| self.actor(*o).is_some_and(|a| (a.pos - pos).length() < CONFRONT))
             .filter(|o| !(*o == ActorId::Player && self.fallen()))
-            .map(|o| (o, self.social.anger(me, o)))
+            .map(|o| (o, self.anger_at(me, o)))
             .filter(|(o, a)| *a >= BLOWS && self.defiant(me, *o) && !self.had_enough(*o, *a))
             .max_by(|a, b| a.1.total_cmp(&b.1))
     }
@@ -181,7 +193,7 @@ impl Sim {
         }
         self.set_doing(cid, &format!("going at {name}"));
         // Fists, until it is past that; the dark's own get whatever is to hand.
-        let restrain = !self.of_the_dark(o) && self.social.anger(me, o) < WEAPONS;
+        let restrain = !self.of_the_dark(o) && self.anger_at(me, o) < WEAPONS;
         self.attack(cid, o, tp, (tp - pos).length(), restrain);
     }
 

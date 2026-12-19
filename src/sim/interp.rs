@@ -84,6 +84,14 @@ pub struct BeingFx {
     /// not to what they point at.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub on_self: bool,
+    /// Done to everyone around the actor this names (a species or a name),
+    /// not only the target: a flock, the frogs, the pips.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all: Option<String>,
+    /// Added to its anger at a kind, by species name ("phantom": 0.8): it
+    /// goes at any of them that comes near. Below zero makes peace.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub foes: BTreeMap<String, f32>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -414,6 +422,9 @@ fn cache_key(who: ActorId, text: &str, held: &str, target: &str) -> String {
 }
 
 /// "heat ↑" for a change worth telling.
+/// How far round the actor a deed sees beings (and changes a flock).
+const NEAR_BEINGS: f32 = 15.0;
+
 fn shift(name: &str, d: f32) -> Option<String> {
     (d.is_finite() && d.abs() >= 0.02).then(|| format!("{} {}", name.replace('_', " "), if d > 0.0 { '↑' } else { '↓' }))
 }
@@ -428,9 +439,9 @@ fn effect_line(fx: &InterpEffect, moved: Vec<(String, Vec<String>)>) -> Option<S
     // `changes`, `cut` and the being's needs and feelings are in `moved`.
     // New, removed and reshaped things, new beings and words show by themselves.
     if let Some(b) = being {
-        let BeingFx { needs: _, feel: _, look: _, grow: _, wear: _, take_off: _, learn: _, turn_into: _, reshape: _, hurt: _, how: _, on_self: _ } = b;
+        let BeingFx { needs: _, feel: _, look: _, grow: _, wear: _, take_off: _, learn: _, turn_into: _, reshape: _, hurt: _, how: _, on_self: _, all: _, foes: _ } = b;
         // Its look, size, layers, a trick, a new shape and a new species show
-        // by themselves; a hurt is in `moved` (and the traveler's on their bar).
+        // by themselves; a hurt and foes are in `moved` (and the traveler's on their bar).
     }
     let parts: Vec<String> = moved.into_iter().map(|(what, shifts)| format!("{what}: {}", shifts.join(", "))).collect();
     (!parts.is_empty()).then(|| parts.join(" · "))
@@ -530,6 +541,26 @@ impl Sim {
     }
 
     /// A person or creature as the interpreter sees it.
+    /// Everyone around `who` that a word names: their species ("frogs"), or
+    /// their name ("the pips", for beings called Pip).
+    pub(super) fn all_named_near(&self, who: ActorId, word: &str) -> Vec<ActorId> {
+        let Some(at) = self.actor(who).map(|a| a.pos) else { return Vec::new() };
+        let w = word.trim().to_lowercase();
+        let w = w.strip_prefix("the ").unwrap_or(&w).trim();
+        let names = |n: &str| {
+            let n = n.trim_end_matches(|c: char| c.is_ascii_digit()).trim().to_lowercase();
+            n == w || format!("{n}s") == w || format!("{n}es") == w
+        };
+        self.cast
+            .npcs
+            .iter()
+            .filter(|n| n.here() && ActorId::Npc(n.def.id) != who && (n.a.pos - at).length() < NEAR_BEINGS)
+            .filter(|n| n.species.name == w || n.species.plural().to_lowercase() == w || names(&n.def.persona.name))
+            .take(12)
+            .map(|n| ActorId::Npc(n.def.id))
+            .collect()
+    }
+
     fn describe_being(&self, a: ActorId, by: ActorId) -> Value {
         let wears: Vec<String> = self.worn_by(a).into_iter().map(|id| self.thing_name(id)).collect();
         let mut v = json!({ "person": self.actor_name(a), "wears": wears, "body": self.body_name(a) });
@@ -542,6 +573,9 @@ impl Sim {
                 v["speech"] = json!(n.species.speech);
                 v["look_sliders"] = Value::Object(look);
                 v["tricks"] = json!(n.tricks);
+                if !n.foes.is_empty() {
+                    v["foes"] = json!(n.foes);
+                }
                 v["needs"] = json!({ "hunger": n.needs.hunger, "fatigue": n.needs.fatigue, "social": n.needs.social, "fun": n.needs.fun });
                 v["feels_about_actor"] = json!(self.social.rel(a, by).map(|r| r.describe()).unwrap_or_else(|| "a stranger".into()));
                 v["distance_m"] = json!(self.actor(by).map(|x| ((x.pos - n.a.pos).length() * 10.0).round() / 10.0));
@@ -621,9 +655,10 @@ impl Sim {
                 near.push(self.thing_name(id));
             }
             v["nearby"] = json!(near);
-            let beings: Vec<Value> = self.cast.npcs.iter().filter(|n| n.here() && ActorId::Npc(n.def.id) != who && (n.a.pos - m.pos).length() < 15.0).take(8).map(|n| json!({ "name": n.def.persona.name, "species": n.species.name })).collect();
+            let beings: Vec<Value> = self.cast.npcs.iter().filter(|n| n.here() && ActorId::Npc(n.def.id) != who && (n.a.pos - m.pos).length() < NEAR_BEINGS).take(12).map(|n| json!({ "name": n.def.persona.name, "species": n.species.name })).collect();
             if !beings.is_empty() {
                 v["beings_nearby"] = json!(beings);
+                v["species_here"] = json!(self.snap.species.list.iter().map(|s| s.name.clone()).collect::<Vec<_>>());
             }
             if let ActorId::Npc(c) = who {
                 if let Some(n) = self.cast.get(c) {
@@ -731,8 +766,25 @@ impl Sim {
             (Some(Target::Actor(a)), _) => Some(*a),
             _ => None,
         };
-        if let (Some(b), Some(bf)) = (being, &fx.being) {
-            if let Err(why) = self.being_consents(p.actor, b, bf) {
+        let all = fx.being.as_ref().filter(|bf| !bf.on_self).and_then(|bf| bf.all.as_deref()).map(str::trim).filter(|w| !w.is_empty());
+        let mut beings: Vec<ActorId> = being.into_iter().collect();
+        if let Some(word) = all {
+            for b in self.all_named_near(p.actor, word) {
+                if !beings.contains(&b) {
+                    beings.push(b);
+                }
+            }
+        }
+        if let Some(bf) = &fx.being {
+            let mut refused = None;
+            beings.retain(|b| match self.being_consents(p.actor, *b, bf) {
+                Ok(()) => true,
+                Err(why) => {
+                    refused.get_or_insert(why);
+                    false
+                }
+            });
+            if let (true, Some(why)) = (beings.is_empty(), refused) {
                 if p.actor == ActorId::Player {
                     self.notes.push(Note::Info(why.clone()));
                 }
@@ -917,7 +969,9 @@ impl Sim {
                 self.things.remove(id);
             }
         }
-        if let (Some(b), Some(bf)) = (being, &fx.being) {
+        let many = beings.len() > 1;
+        for (i, b) in beings.iter().copied().enumerate() {
+            let Some(bf) = &fx.being else { break };
             if let Some(change) = bf.reshape.as_deref() {
                 match self.reshape_being(p.actor, b, change) {
                     Ok(Some(rid)) => waits.push(rid),
@@ -931,8 +985,10 @@ impl Sim {
             if bf.hurt.is_some_and(|h| h > 0.0) {
                 shifts.push("health ↓".into());
             }
-            if !shifts.is_empty() {
-                let name = if b == ActorId::Player { "you".to_string() } else { self.actor_name(b).trim_end_matches(|c: char| c.is_ascii_digit()).trim_end().to_string() };
+            shifts.extend(bf.foes.iter().filter_map(|(k, v)| shift(&format!("anger at {}", k.trim()), *v)));
+            // A flock is told once, by the word that named it.
+            if !shifts.is_empty() && (!many || i == 0) {
+                let name = if many { all.unwrap_or_default().to_string() } else if b == ActorId::Player { "you".to_string() } else { self.actor_name(b).trim_end_matches(|c: char| c.is_ascii_digit()).trim_end().to_string() };
                 moved.push((name, shifts));
             }
         }

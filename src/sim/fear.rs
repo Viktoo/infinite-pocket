@@ -27,6 +27,8 @@ const SIGHT: f32 = 25.0;
 const NEAR: f32 = 9.0;
 /// How near a body must be to be come upon (m).
 const FOUND: f32 = 16.0;
+/// How far a cry of pain wakes sleepers (m).
+const WAKE_NEAR: f32 = 8.0;
 /// Fear moves a being at most this often (s).
 const FEAR_GAP: f64 = 12.0;
 /// How long after a blow someone is still dangerous (s).
@@ -41,6 +43,18 @@ impl Sim {
         }
         let Some(at) = self.actor(victim).map(|a| a.pos) else { return };
         if !died {
+            // Hurt, they wake and look up at once; their cry wakes those
+            // sleeping close by.
+            let t = self.t;
+            for n in self.cast.npcs.iter_mut().filter(|n| n.here() && (ActorId::Npc(n.def.id) == victim || n.a.asleep && (n.a.pos - at).length() < WAKE_NEAR)) {
+                if n.a.asleep {
+                    n.a.asleep = false;
+                    n.plan.clear();
+                    n.think_at = t;
+                    n.doing = "woken".into();
+                }
+                n.look_at = 0.0;
+            }
             let k = self.timid(victim);
             self.social.add_fear(victim, by, (hurt * 1.6 + 0.1) * k);
             self.appraise(victim, victim, by, hurt + 0.1);

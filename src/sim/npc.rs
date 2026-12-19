@@ -149,6 +149,8 @@ pub struct Npc {
     pub plan: VecDeque<Action>,
     pub plan_from_llm: bool,
     pub think_at: f64,
+    /// When, mid-plan, they next look up for whom they'd go at.
+    pub look_at: f64,
     pub next_llm: f64,
     pub rng: u32,
     witnessed: VecDeque<(u64, f64)>,
@@ -223,6 +225,8 @@ pub struct Npc {
     /// When they last thought over their life (see `reflect`), and whether
     /// something has shaken them since.
     pub reflected: f64,
+    /// Kinds they are angry at, by species name (see `Sim::anger_at`).
+    pub foes: std::collections::BTreeMap<String, f32>,
     pub shaken: bool,
     /// Who they mean to ask to share their life, and until when; whether they have asked.
     pub courting: Option<(i64, f64)>,
@@ -265,7 +269,7 @@ impl Npc {
     }
 
     pub fn saved(&self, t: f64) -> SavedState {
-        SavedState { x: self.a.pos.x, z: self.a.pos.z, y: Some(self.a.pos.y), yaw: self.a.yaw, asleep: self.a.asleep, needs: Some(self.needs), held: self.a.held, goal: self.goal.clone(), t, dead: self.dead, dressed: self.dressed, tricks: self.tricks.clone(), born: self.born, parents: self.parents.clone(), lineage: self.lineage, last_birth: self.last_birth, frights: self.frights, habit: super::surprise::habit_now(self.habit, t - self.habit_at), work: self.work(), props: Default::default(), spot: self.a.spot.as_ref().filter(|s| s.stage == super::spots::Stage::In).and_then(|s| serde_json::to_value(s).ok()), away: self.away, seen_dead: self.seen_dead.clone(), reflected: self.reflected }
+        SavedState { x: self.a.pos.x, z: self.a.pos.z, y: Some(self.a.pos.y), yaw: self.a.yaw, asleep: self.a.asleep, needs: Some(self.needs), held: self.a.held, goal: self.goal.clone(), t, dead: self.dead, dressed: self.dressed, tricks: self.tricks.clone(), born: self.born, parents: self.parents.clone(), lineage: self.lineage, last_birth: self.last_birth, frights: self.frights, habit: super::surprise::habit_now(self.habit, t - self.habit_at), work: self.work(), props: Default::default(), spot: self.a.spot.as_ref().filter(|s| s.stage == super::spots::Stage::In).and_then(|s| serde_json::to_value(s).ok()), away: self.away, seen_dead: self.seen_dead.clone(), reflected: self.reflected, foes: self.foes.clone() }
     }
 
     pub fn gpu(&self, body: &TypeEntry) -> GpuInst {
@@ -388,6 +392,7 @@ impl Cast {
             plan: VecDeque::new(),
             plan_from_llm: false,
             think_at: 0.0,
+            look_at: 0.0,
             next_llm: 0.0,
             rng,
             witnessed: VecDeque::new(),
@@ -404,6 +409,7 @@ impl Cast {
             deliver: None,
             unreachable: Vec::new(),
             reflected: s.reflected,
+            foes: s.foes.clone(),
             shaken: false,
             courting: None,
             court_asked: false,
@@ -1344,6 +1350,21 @@ impl Sim {
             if !self.hunt(cid) {
                 if let Some(n) = self.cast.get_mut(cid) {
                     n.think_at = t + 1.5;
+                }
+            }
+        }
+        // Set on something, they still look up now and then for whom they
+        // would go at (a foe come near, whoever just hurt them).
+        let busy_at = self.cast.get(cid).filter(|n| !asleep && t >= n.look_at && (n.a.task.is_some() || !n.plan.is_empty()) && !n.doing.starts_with("going ")).is_some();
+        if busy_at {
+            if let Some(n) = self.cast.get_mut(cid) {
+                n.look_at = t + 1.0;
+            }
+            if self.grudge_near(cid).is_some() {
+                if let Some(n) = self.cast.get_mut(cid) {
+                    n.plan.clear();
+                    n.a.task = None;
+                    n.think_at = t;
                 }
             }
         }

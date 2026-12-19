@@ -22,6 +22,7 @@ mod night;
 mod paths;
 mod together;
 mod underground;
+mod battle;
 mod remains;
 mod rig;
 mod society;
@@ -151,6 +152,10 @@ fn events(sim: &Sim, kind: &str) -> Vec<SimEvent> {
 
 /// Keep every event of a run (the in-memory log only holds the latest).
 fn record(s: &mut Session) -> Arc<Mutex<Vec<SimEvent>>> {
+    record_sim(&mut s.sim)
+}
+
+fn record_sim(sim: &mut Sim) -> Arc<Mutex<Vec<SimEvent>>> {
     let all: Arc<Mutex<Vec<SimEvent>>> = Arc::new(Mutex::new(Vec::new()));
     struct Rec(Arc<Mutex<Vec<SimEvent>>>, Vec<u8>);
     impl std::io::Write for Rec {
@@ -168,7 +173,7 @@ fn record(s: &mut Session) -> Arc<Mutex<Vec<SimEvent>>> {
             Ok(())
         }
     }
-    s.sim.log.sink = Some(Box::new(Rec(all.clone(), Vec::new())));
+    sim.log.sink = Some(Box::new(Rec(all.clone(), Vec::new())));
     all
 }
 

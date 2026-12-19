@@ -764,6 +764,21 @@ impl Sim {
                 r.last = t;
             }
         }
+        if let ActorId::Npc(c) = b {
+            for (k, v) in fx.foes.iter().take(4) {
+                let Some(kind) = self.snap.species.get(k).map(|s| s.name.clone()) else { continue };
+                let Some(n) = self.cast.get_mut(c) else { break };
+                if kind == n.species.name || !v.is_finite() {
+                    continue;
+                }
+                let a = (n.foes.get(&kind).copied().unwrap_or(0.0) + v.clamp(-1.0, 1.0)).clamp(0.0, 1.0);
+                if a < 0.01 {
+                    n.foes.remove(&kind);
+                } else {
+                    n.foes.insert(kind, a);
+                }
+            }
+        }
         for name in fx.take_off.iter().take(3) {
             let n = name.trim().to_lowercase();
             if let Some(id) = self.worn_by(b).into_iter().find(|id| { let tn = self.thing_name(*id).to_lowercase(); tn.contains(&n) || n.contains(&tn) }) {
